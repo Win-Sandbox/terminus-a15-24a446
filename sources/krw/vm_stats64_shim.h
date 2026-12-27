@@ -11,7 +11,7 @@
 // no field access), so pin the exact 27.0 geometry locally instead of
 // trusting the SDK. This stays correct on a 27.x SDK as well.
 typedef struct {
-    uint64_t words[0x68];
+    uint32_t words[0x68];
 } vm_statistics64_ios27 __attribute__((aligned(16)));
 
 #undef HOST_VM_INFO64_COUNT
