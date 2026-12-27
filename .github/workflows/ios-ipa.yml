@@ -1,0 +1,44 @@
+name: build-unsigned-ipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort | tail -1)"
+          xcodebuild -version
+          xcodebuild -project demo/Demo.xcodeproj -list
+
+      - name: Build (unsigned, arm64e)
+        run: |
+          xcodebuild -project demo/Demo.xcodeproj -target Demo \
+            -configuration Release -sdk iphoneos \
+            ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/out" \
+            build
+
+      - name: Package Payload
+        run: |
+          test -d out/Demo.app || { echo "Demo.app missing"; ls -R out | head -50; exit 1; }
+          mkdir -p dist/Payload
+          cp -R out/Demo.app dist/Payload/
+          cd dist && zip -qry Terminus-Demo-unsigned.ipa Payload
+          ls -l Terminus-Demo-unsigned.ipa
+          shasum -a 256 Terminus-Demo-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Terminus-Demo-unsigned-ipa
+          path: dist/Terminus-Demo-unsigned.ipa
