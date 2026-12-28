@@ -3531,6 +3531,23 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             @"H12_COUNT relay=%@ aux=%@ count=0x%08x accepted=%d",
             Hex64(relay), Hex64(relay + 0x28), gateCount,
             gateCount <= 0x100]];
+        // 24B156 happens to leave this word zero; the A15 24A446 snapshot
+        // carries a live counter there, so clear it inside the frozen cache
+        // and re-snapshot before giving up.
+        if (gateCount > 0x100 && !_readPrimeOnly) {
+            NSError *gateError = nil;
+            BOOL cleared = [self zero64AtAddress:relay + 0x70
+                                           error:&gateError];
+            if (cleared) {
+                NSData *after = HostVMInfo64Copy(1, &hostReturn, &hostCount);
+                if (after) {
+                    relayBefore = after;
+                    gateCount = Read32(after, 0x70);
+                }
+            }
+            [self emit:[NSString stringWithFormat:
+                @"H12_COUNT_GATE cleared=%d count=0x%08x", cleared, gateCount]];
+        }
         if (gateCount > 0x100) {
             NSError *ignored = nil;
             if (!_readPrimeOnly) {
