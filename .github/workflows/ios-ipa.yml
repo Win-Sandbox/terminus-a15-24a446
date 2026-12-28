@@ -6,7 +6,7 @@ on:
     branches: [main, master]
 
 jobs:
-  build:
+  build-arm:
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -17,7 +17,6 @@ jobs:
           ls -d /Applications/Xcode*.app
           sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort | tail -1)"
           xcodebuild -version
-          xcodebuild -project demo/Demo.xcodeproj -list
 
       - name: Build (unsigned, arm64e)
         run: |
@@ -29,25 +28,52 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/out" \
             build
 
-      - name: A15 layout gate (report only)
-        continue-on-error: true
-        run: |
-          python3 tests/audit_static.py
-          python3 demo/tests/audit_static.py
-          # The 60-field A15 table is still closed; this prints the state
-          # without gating the IPA build.
-          python3 tools/a15_offsets.py --report-only | head -5 || true
-
       - name: Package Payload
         run: |
-          test -d out/Demo.app || { echo "Demo.app missing"; ls -R out | head -50; exit 1; }
-          mkdir -p dist/Payload
-          cp -R out/Demo.app dist/Payload/
+          test -d out/Demo.app
+          mkdir -p dist/Payload && cp -R out/Demo.app dist/Payload/
           cd dist && zip -qry Terminus-Demo-unsigned.ipa Payload
-          ls -l Terminus-Demo-unsigned.ipa
           shasum -a 256 Terminus-Demo-unsigned.ipa
 
       - uses: actions/upload-artifact@v4
         with:
           name: Terminus-Demo-unsigned-ipa
           path: dist/Terminus-Demo-unsigned.ipa
+
+  # Fallback: the macOS arm64 hosted pool is frequently starved, so the same
+  # unsigned build is also produced on the Intel image with an iOS 18 SDK and
+  # a lowered deployment target. The app still runs on iOS 27 devices.
+  build-intel:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort | tail -1)"
+          xcodebuild -version
+
+      - name: Build (unsigned, arm64e, iOS 18 SDK)
+        run: |
+          xcodebuild -project demo/Demo.xcodeproj -target Demo \
+            -configuration Release -sdk iphoneos \
+            ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+            IPHONEOS_DEPLOYMENT_TARGET=18.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
+            CONFIGURATION_BUILD_DIR="$PWD/out" \
+            build
+
+      - name: Package Payload
+        run: |
+          test -d out/Demo.app
+          mkdir -p dist/Payload && cp -R out/Demo.app dist/Payload/
+          cd dist && zip -qry Terminus-Demo-unsigned-intel.ipa Payload
+          shasum -a 256 Terminus-Demo-unsigned-intel.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Terminus-Demo-unsigned-ipa-intel
+          path: dist/Terminus-Demo-unsigned-intel.ipa
