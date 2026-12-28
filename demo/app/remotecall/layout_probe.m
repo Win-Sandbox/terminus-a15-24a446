@@ -1,0 +1,386 @@
+#import "layout_probe.h"
+
+#import <stdarg.h>
+#import <stdlib.h>
+#import <string.h>
+#import <sys/stat.h>
+
+// Read-only A15 layout derivation.  See device_profiles/iphone14,2-24a446.layout.md
+// for why each of these is an invariant search rather than a disassembly read.
+
+static const size_t kBlockSize = 0x1000;
+static const size_t kProcWindow = 0x900;   // covers A19 p_task 0x768 and then some
+static const size_t kTaskWindow = 0x900;
+static const int kMaxProcs = 12;
+static const int kMaxReads = 6000;
+
+// From the segment map of kernelcache.release.iphone14 (24A446):
+//   __DATA        0xfffffff00ace8000 .. 0xfffffff00adbc000
+//   static kernel 0xfffffff00700c000
+//   scratch       0xfffffff00adb9000 .. 0xfffffff00adbc000  (last 0x3000 of __DATA)
+// The scan window is therefore [base + 0x3cdc000, base + 0x3db0000) and is
+// re-validated at runtime against KRWInfo.reversibleScratchBase, so a different
+// build cannot make this probe read outside its own __DATA.
+static const uint64_t kDataStartDelta = 0x3cdc000;
+static const uint64_t kDataEndDelta = 0x3db0000;
+
+static krw_log_block_t gLog;
+static int gReads;
+
+static void LP(NSString *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
+    va_end(args);
+    NSLog(@"[probe] %@", line);
+    if (gLog) gLog(line);
+}
+
+static BOOL LPIsPointer(uint64_t value)
+{
+    return (value >> 48) == 0xffff && (value & 7) == 0;
+}
+
+static BOOL LPRead(uint64_t address, void *out, size_t length)
+{
+    if (!LPIsPointer(address) || (address & 7)) return NO;
+    if (address > UINT64_MAX - length) return NO;
+    if (gReads++ > kMaxReads) return NO;
+    return krw_kreadbuf(address, out, length) == KRWStatusOK;
+}
+
+static uint64_t LPRead64(uint64_t address)
+{
+    uint64_t value = 0;
+    return LPRead(address, &value, sizeof(value)) ? value : 0;
+}
+
+#pragma mark - allproc
+
+typedef struct {
+    uint64_t global;      // address of the allproc pointer
+    uint64_t first;       // first struct proc
+    int nodes;            // verified chain length
+} LPAllProc;
+
+/// allproc is a LIST_HEAD first element, so the first proc's p_list.le_prev is
+/// the address of the allproc variable itself.  That back-pointer is the whole
+/// test: it cannot hold by accident for an arbitrary qword in __DATA.
+static BOOL LPValidateChain(uint64_t global, uint64_t first, int *outNodes)
+{
+    uint64_t node = first;
+    uint64_t previousEntry = global;
+    int count = 0;
+    for (; count < 64; count++) {
+        uint64_t next = LPRead64(node);
+        uint64_t prev = LPRead64(node + 8);
+        if (prev != previousEntry) return NO;
+        if (!next) { count++; node = next; break; }
+        if (!LPIsPointer(next)) return NO;
+        previousEntry = node;
+        node = next;
+    }
+    if (count < 4) return NO;
+    *outNodes = count;
+    return YES;
+}
+
+static BOOL LPFindAllProc(LPAllProc *out)
+{
+    KRWInfo info = krw_info();
+    uint64_t start = info.kernelBase + kDataStartDelta;
+    uint64_t end = info.kernelBase + kDataEndDelta;
+    if (info.reversibleScratchBase &&
+        info.reversibleScratchBase + info.reversibleScratchSize != end) {
+        LP(@"skip: scratch %#llx+%#zx does not end at __DATA end %#llx",
+           info.reversibleScratchBase, info.reversibleScratchSize, end);
+        return NO;
+    }
+    LP(@"scanning __DATA %#llx..%#llx (%llu bytes)", start, end,
+       (unsigned long long)(end - start));
+
+    NSMutableData *block = [NSMutableData dataWithLength:kBlockSize];
+    int candidates = 0;
+    for (uint64_t page = start; page < end; page += kBlockSize) {
+        if (!LPRead(page, block.mutableBytes, kBlockSize)) {
+            LP(@"read failed at %#llx", page);
+            break;
+        }
+        const uint64_t *words = block.bytes;
+        size_t count = kBlockSize / 8;
+        for (size_t i = 0; i < count; i++) {
+            uint64_t value = words[i];
+            if (!LPIsPointer(value)) continue;
+            if (value >= start && value < end) continue;  // procs live in the heap
+            candidates++;
+            int nodes = 0;
+            if (LPValidateChain(page + i * 8, value, &nodes)) {
+                out->global = page + i * 8;
+                out->first = value;
+                out->nodes = nodes;
+                LP(@"allproc=%#llx first=%#llx chain=%d (from %d pointer candidates)",
+                   out->global, out->first, nodes, candidates);
+                return YES;
+            }
+        }
+    }
+    LP(@"allproc not found (%d pointer candidates)", candidates);
+    return NO;
+}
+
+#pragma mark - struct proc fields
+
+typedef struct {
+    uint64_t pidOffset;   // 0 = not found
+    uint64_t nameOffset;
+    uint64_t taskOffset;
+    uint64_t bsdInfoOffset;
+} LPProcFields;
+
+static BOOL LPFindProcFields(uint64_t *procs, int count, void **buffers,
+                             LPProcFields *out)
+{
+    // p_pid: over every 4-byte slot, exactly one proc must read 1 (launchd),
+    // the rest must be distinct and plausible.
+    int pidIndex = -1;
+    for (size_t offset = 4; offset + 4 <= kProcWindow; offset += 4) {
+        uint32_t values[kMaxProcs];
+        int launchdIndex = -1, duplicates = 0;
+        for (int i = 0; i < count; i++) {
+            values[i] = *(uint32_t *)((uint8_t *)buffers[i] + offset);
+            if (values[i] == 1) {
+                if (launchdIndex >= 0) { launchdIndex = -2; break; }
+                launchdIndex = i;
+            }
+            if (values[i] > (1u << 20)) { launchdIndex = -3; break; }
+            for (int j = 0; j < i; j++) {
+                if (values[j] == values[i]) { duplicates++; break; }
+            }
+        }
+        if (launchdIndex >= 0 && !duplicates) {
+            out->pidOffset = offset;
+            pidIndex = launchdIndex;
+            LP(@"proc_pid=%#zx (pid 1 at index %d, %d procs distinct)",
+               offset, launchdIndex, count);
+            break;
+        }
+    }
+
+    // p_name: find the literal in the already-read buffers.
+    int launchdIndex = -1;
+    for (int i = 0; i < count && out->nameOffset == 0; i++) {
+        const uint8_t *buffer = buffers[i];
+        for (size_t offset = 0; offset + 8 <= kProcWindow; offset++) {
+            if (memcmp(buffer + offset, "launchd", 8) == 0) {
+                if (launchdIndex < 0) {
+                    out->nameOffset = offset;
+                    launchdIndex = i;
+                    LP(@"proc_name=%#zx (\"launchd\" in proc %d)", offset, i);
+                } else if ((size_t)out->nameOffset != offset) {
+                    LP(@"proc_name ambiguous: %#zx vs %#zx", out->nameOffset,
+                       offset);
+                }
+                break;
+            }
+        }
+    }
+    // The two offsets must describe the same object: the proc whose p_name says
+    // "launchd" and the proc whose p_pid says 1 have to be the same index.
+    if (out->pidOffset && out->nameOffset) {
+        uint32_t pid = *(uint32_t *)((uint8_t *)buffers[launchdIndex] +
+                                     out->pidOffset);
+        if (launchdIndex == pidIndex && pid == 1) {
+            LP(@"cross-check ok: \"launchd\" and pid 1 are proc index %d",
+               pidIndex);
+        } else {
+            LP(@"cross-check failed: name index %d, pid index %d, pid=%u",
+               launchdIndex, pidIndex, pid);
+            out->nameOffset = 0;
+            out->pidOffset = 0;
+        }
+    } else if (out->pidOffset || out->nameOffset) {
+        LP(@"only one of p_pid / p_name matched; dropping both");
+        out->nameOffset = 0;
+        out->pidOffset = 0;
+    }
+
+    // p_task: a pointer whose object contains a qword pointing back at the proc.
+    for (size_t offset = 0; offset + 8 <= kProcWindow && !out->taskOffset;
+         offset += 8) {
+        uint64_t task = *(uint64_t *)((uint8_t *)buffers[0] + offset);
+        if (!LPIsPointer(task)) continue;
+        NSMutableData *taskBuffer = [NSMutableData dataWithLength:kTaskWindow];
+        if (!LPRead(task, taskBuffer.mutableBytes, kTaskWindow)) continue;
+        const uint64_t *words = taskBuffer.bytes;
+        for (size_t i = 0; i < kTaskWindow / 8; i++) {
+            if (words[i] != procs[0]) continue;
+            // Confirm on a second proc before believing it.
+            uint64_t second = 0;
+            BOOL confirmed = NO;
+            if (count > 1) {
+                uint64_t task2 = *(uint64_t *)((uint8_t *)buffers[1] + offset);
+                if (LPIsPointer(task2) && LPRead64(task2 + i * 8) == procs[1]) {
+                    confirmed = YES;
+                    second = task2;
+                }
+            }
+            if (!confirmed) continue;
+            out->taskOffset = offset;
+            out->bsdInfoOffset = i * 8;
+            LP(@"proc_task=%#zx task_bsd_info=%#zx (task %#llx/%#llx)",
+               offset, i * 8, task, second);
+            break;
+        }
+    }
+    return out->pidOffset || out->nameOffset || out->taskOffset;
+}
+
+#pragma mark - task / thread
+
+typedef struct {
+    uint64_t threadsOffset;   // queue head inside struct task
+    uint64_t firstLink;       // address of the first thread's link field
+    uint64_t linkOffsetLow;   // firstLink mod 0x10, printed for the next round
+} LPTaskFields;
+
+static BOOL LPFindTaskFields(uint64_t task, LPTaskFields *out)
+{
+    NSMutableData *buffer = [NSMutableData dataWithLength:kTaskWindow];
+    if (!LPRead(task, buffer.mutableBytes, kTaskWindow)) return NO;
+    const uint64_t *words = buffer.bytes;
+    for (size_t i = 0; i < kTaskWindow / 8; i++) {
+        uint64_t link = words[i];
+        if (!LPIsPointer(link) || link == task) continue;
+        uint64_t pair[2] = {0, 0};
+        if (!LPRead(link, pair, sizeof(pair))) continue;
+        // queue head lives at task + i*8; head.next is this link, and for a
+        // single-threaded task head.prev is the same entry.
+        if (pair[1] != task + i * 8) continue;
+        out->threadsOffset = i * 8;
+        out->firstLink = link;
+        out->linkOffsetLow = link & 0xf;
+        LP(@"task_threads=%#zx first_link=%#llx (link low nibble %#llx)",
+           out->threadsOffset, link, out->linkOffsetLow);
+        return YES;
+    }
+    LP(@"task_threads: no queue head candidate in %#zx bytes", kTaskWindow);
+    return NO;
+}
+
+#pragma mark - driver
+
+static NSString *LPResultPath(void)
+{
+    return [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Documents/layout_probe.json"];
+}
+
+static BOOL LPWriteResult(NSDictionary *result)
+{
+    NSData *json = [NSJSONSerialization dataWithJSONObject:result
+                                                   options:NSJSONWritingPrettyPrinted
+                                                     error:NULL];
+    return json && [json writeToFile:LPResultPath() atomically:YES];
+}
+
+static void LPRun(void (^finished)(BOOL, NSString *))
+{
+    BOOL ok = NO;
+    NSString *summary = @"not started";
+
+    if (!krw_is_ready()) {
+        LP(@"krw not ready, initialising (this resolves kASLR)");
+        int status = krw_init(^(NSString *line) { LP(@"%@", line); });
+        if (status != KRWStatusOK) {
+            summary = [NSString stringWithFormat:@"krw_init failed: %@",
+                       krw_last_error()];
+            LP(@"%@", summary);
+            if (finished) finished(NO, summary);
+            return;
+        }
+    }
+
+    if (krw_kread_bulk_session_begin() == KRWStatusOK) {
+        LP(@"bulk read session open");
+    } else {
+        LP(@"bulk session unavailable, using the plain read path");
+    }
+
+    LPAllProc allproc = {0};
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    if (!LPFindAllProc(&allproc)) {
+        result[@"allproc"] = @"not found";
+    } else {
+        uint64_t procs[kMaxProcs] = {0};
+        void *buffers[kMaxProcs] = {0};
+        int count = 0;
+        uint64_t node = allproc.first;
+        for (; count < kMaxProcs && LPIsPointer(node); count++) {
+            void *buffer = calloc(1, kProcWindow);
+            if (!buffer) break;
+            if (!LPRead(node, buffer, kProcWindow)) {
+                LP(@"proc read failed for %#llx", node);
+                free(buffer);
+                break;
+            }
+            procs[count] = node;
+            buffers[count] = buffer;
+            node = LPRead64(node);
+        }
+        LP(@"collected %d procs", count);
+
+        LPProcFields fields = {0};
+        if (count >= 2) {
+            LPFindProcFields(procs, count, buffers, &fields);
+        }
+
+        LPTaskFields taskFields = {0};
+        if (fields.taskOffset && count >= 2) {
+            uint64_t task = *(uint64_t *)((uint8_t *)buffers[1] +
+                                          fields.taskOffset);
+            if (LPIsPointer(task)) LPFindTaskFields(task, &taskFields);
+        }
+
+        result[@"allproc"] = @{ @"global" : @(allproc.global),
+                                @"first" : @(allproc.first),
+                                @"chain" : @(allproc.nodes) };
+        result[@"proc_count"] = @(count);
+        result[@"proc_pid"] = @(fields.pidOffset);
+        result[@"proc_name"] = @(fields.nameOffset);
+        result[@"proc_task"] = @(fields.taskOffset);
+        result[@"task_bsd_info"] = @(fields.bsdInfoOffset);
+        result[@"task_threads"] = @(taskFields.threadsOffset);
+        result[@"first_thread_link"] = @(taskFields.firstLink);
+        for (int i = 0; i < count; i++) free(buffers[i]);
+
+        int found = (fields.pidOffset ? 1 : 0) + (fields.nameOffset ? 1 : 0) +
+                    (fields.taskOffset ? 1 : 0) + (fields.bsdInfoOffset ? 1 : 0) +
+                    (taskFields.threadsOffset ? 1 : 0);
+        ok = fields.taskOffset != 0;
+        summary = [NSString stringWithFormat:
+            @"%d derived (pid=%#llx name=%#llx task=%#llx bsdinfo=%#llx "
+            @"threads=%#llx), reads=%d", found, fields.pidOffset,
+            fields.nameOffset, fields.taskOffset, fields.bsdInfoOffset,
+            taskFields.threadsOffset, gReads];
+    }
+
+    krw_kread_bulk_session_end();
+    result[@"reads"] = @(gReads);
+    result[@"machine"] = @"iPhone14,2/14,3";
+    result[@"build"] = @"24A446";
+    result[@"note"] = @"read-only derivation; every value needs a second "
+                      @"independent confirmation before it opens the gate";
+    LPWriteResult(result);
+    LP(@"%@ -> %@", summary, LPResultPath());
+    if (finished) finished(ok, summary);
+}
+
+void LayoutProbeStart(void (^finished)(BOOL, NSString *))
+{
+    gLog = nil;
+    gReads = 0;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        LPRun(finished);
+    });
+}

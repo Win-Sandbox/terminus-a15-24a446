@@ -15,6 +15,7 @@ struct ContentView: View {
     }
 
     @State private var phase: Phase = .idle
+    @State private var probeSummary: String = ""
 
     private var title: String {
         switch phase {
@@ -47,6 +48,18 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            Button(action: runProbe) {
+                Text("layout probe")
+                    .foregroundColor(isEnabled ? .orange : .secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
+            if !probeSummary.isEmpty {
+                Text(probeSummary)
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+            }
             Spacer()
         }
         .navigationTitle("Demo")
@@ -57,6 +70,18 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     run()
                 }
+            }
+        }
+    }
+
+    private func runProbe() {
+        guard isEnabled else { return }
+        probeSummary = "probing..."
+        UIApplication.shared.isIdleTimerDisabled = true
+        LayoutProbeStart { ok, summary in
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = false
+                probeSummary = (ok ? "probe: " : "probe partial: ") + summary
             }
         }
     }

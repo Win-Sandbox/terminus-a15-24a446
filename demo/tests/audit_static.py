@@ -63,6 +63,15 @@ def main() -> None:
     assert "KRWDuoRemoteCallTargetA15_24A446.allproc == 0" not in offsets
     assert "kKRWDuoRemoteCallOffsetsA15_24A446.allproc == 0" in offsets
 
+    # Layout probe: wired into the target, and read-only by construction.
+    for marker in ("layout_probe.h", "layout_probe.m in Sources"):
+        assert marker in project, marker
+    probe = read(APP / "remotecall" / "layout_probe.m")
+    for forbidden in ("krw_kwrite", "krw_kzero", "krw_kmax", "krw_kwritebuf"):
+        assert forbidden not in probe, f"probe must stay read-only: {forbidden}"
+    for required in ("krw_kreadbuf", "LPValidateChain", "allproc", "proc_task"):
+        assert required in probe, required
+
     print("PASS")
 
 

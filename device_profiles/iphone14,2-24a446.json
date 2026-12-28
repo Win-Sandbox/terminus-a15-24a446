@@ -74,6 +74,21 @@
       "string 'uthread' has no adrp/add xref in __TEXT_EXEC",
       "zone_create-based zones expose no size immediate to the scanner"
     ],
-    "gates": "python3 tools/a15_offsets.py --kernelcache <fileset> exits 1 until the 60-field table is complete and consistent"
+    "gates": "python3 tools/a15_offsets.py --kernelcache <fileset> exits 1 until the 60-field table is complete and consistent",
+    "layout_probe": {
+      "file": "demo/app/remotecall/layout_probe.m",
+      "mode": "read-only invariant search, krw_kreadbuf only, 6000 reads max",
+      "derives": [
+        "allproc",
+        "proc_pid",
+        "proc_name",
+        "proc_task",
+        "task_bsd_info",
+        "task_threads",
+        "first_thread_link"
+      ],
+      "output": "Documents/layout_probe.json",
+      "gate": "demo/tests/audit_static.py fails if a write symbol appears there"
+    }
   }
 }
