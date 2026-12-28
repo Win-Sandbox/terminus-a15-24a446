@@ -104,6 +104,13 @@ FOUNDATION_EXPORT int krw_run_probe(void);
 /// the gate's snapshot word is a live counter on some builds.
 FOUNDATION_EXPORT void krw_probe_override_sink(uint32_t low, uint32_t high);
 
+/// Probe-only: 0 = profile default, 1 = prime-only (no cache freeze, rely on
+/// the natural refresh window), 2 = keep the restore but do not fail the read
+/// when the restore re-verification disagrees (A15 24A446 reports
+/// post-store-reject on every store, so the comparison never matches).
+/// Must be set before krw_init().
+FOUNDATION_EXPORT void krw_probe_override_read_mode(int mode);
+
 /// Bounded read/write/restore regression for the acknowledged bulk backend.
 FOUNDATION_EXPORT int krw_run_bulk_probe(void);
 

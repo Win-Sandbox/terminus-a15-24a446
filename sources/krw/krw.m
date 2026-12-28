@@ -124,6 +124,12 @@ _Static_assert(HOST_EXTMOD_INFO64_COUNT == 0x0c,
 
 static uint32_t gProbeSinkLow;
 static uint32_t gProbeSinkHigh;
+static int gProbeReadMode;
+
+void krw_probe_override_read_mode(int mode)
+{
+    gProbeReadMode = (mode >= 0 && mode <= 2) ? mode : 0;
+}
 
 void krw_probe_override_sink(uint32_t low, uint32_t high)
 {
@@ -1557,7 +1563,8 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     NSString *diagnosticReadArgument = ArgumentValue(
         arguments, @"--diagnostic-read64=");
     _readPrimeOnly =
-        [arguments containsObject:@"--bootstrap-read-prime-only"];
+        [arguments containsObject:@"--bootstrap-read-prime-only"] ||
+        gProbeReadMode == 1;
     BOOL relayRearmOnly =
         [arguments containsObject:@"--relay-rearm-only"];
     BOOL resumeExactScratch = exactOnly &&
@@ -3850,11 +3857,14 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             firstRestoreError.localizedDescription ?: @"unknown"]
                          code:38 error:error];
     }
-    if (!restoreVerified) {
+    if (!restoreVerified && gProbeReadMode != 2) {
         return [self fail:_readPrimeOnly ?
             @"relay natural-refresh verification failed" :
             @"relay exact-restore verification failed"
                          code:39 error:error];
+    }
+    if (!restoreVerified) {
+        [self emit:@"PROBE_READ_MODE relaxed restore verification"];
     }
     if (!resetCurrent || !resetLast || !controlsRearmed) {
         NSError *resetError = resetCurrentError ?: resetLastError;

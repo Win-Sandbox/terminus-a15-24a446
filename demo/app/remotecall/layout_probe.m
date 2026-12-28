@@ -445,14 +445,23 @@ NSString *LayoutProbeTail(NSUInteger maxLines)
 // 24B156; the rest are the other frames the same consumer can reach. The
 // sweep is crash-safe: the running candidate is persisted before the ANE
 // model is built, so a panic costs one launch, not one rebuild.
+// Each candidate is { sinkLow, sinkHigh, readMode }.
+//   readMode 2 = keep the restore but tolerate a failed re-verification
+//   readMode 1 = prime-only, no freeze at all
+//   readMode 0 = profile default
+// The sweep starts with the relaxation modes on the legacy pair, because the
+// sink-plane sweep showed no difference across all five geometries while
+// every run failed at restore verification.
 static NSArray<NSArray<NSNumber *> *> *LPSinkCandidates(void)
 {
     return @[
-        @[ @235, @236 ],   // legacy H11/H12 pair
-        @[ @237, @238 ],   // H16/H18 pair
-        @[ @251, @252 ],   // forged-context pair
-        @[ @87, @88 ],     // immediate-frame diagnostic
-        @[ @103, @104 ],   // immediate-frame diagnostic (high)
+        @[ @235, @236, @2 ],   // legacy pair, relaxed restore
+        @[ @235, @236, @1 ],   // legacy pair, prime-only
+        @[ @237, @238, @2 ],   // H16/H18 pair, relaxed restore
+        @[ @251, @252, @2 ],   // forged-context pair, relaxed restore
+        @[ @87, @88, @2 ],     // immediate-frame diagnostic
+        @[ @103, @104, @2 ],   // immediate-frame diagnostic (high)
+        @[ @235, @236, @0 ],   // legacy pair, strict (reference)
     ];
 }
 
@@ -513,20 +522,28 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
                     sink.count > 1 ? sink[1] : @"?",
                     entry[@"result"] ?: entry[@"summary"] ?: @"?"]];
             }
-            if (finished) finished(YES, [NSString stringWithFormat:@"sweep done — %@",
+            if (finished) finished(YES, [NSString stringWithFormat:@"sweep done (%lu) — %@",
+                                         (unsigned long)results.count,
                                          [summary componentsJoinedByString:@", "]]);
             return;
         }
 
         NSArray<NSNumber *> *sink = candidates[index];
+        // A different plane pair or read mode needs a fresh carrier, so drop
+        // the session before applying the overrides.
+        krw_deinit();
         krw_probe_override_sink(sink[0].unsignedIntValue, sink[1].unsignedIntValue);
+        if (sink.count > 2) {
+            krw_probe_override_read_mode(sink[2].intValue);
+        }
         matrix[@"attempting"] = @(index);
         matrix[@"index"] = @(index);
         matrix[@"results"] = results;
         LPSaveMatrix(matrix);
-        LP(@"sweep candidate %lu/%lu sink=%u/%u", (unsigned long)index + 1,
+        int mode = sink.count > 2 ? sink[2].intValue : 0;
+        LP(@"sweep candidate %lu/%lu sink=%u/%u mode=%d", (unsigned long)index + 1,
            (unsigned long)candidates.count, sink[0].unsignedIntValue,
-           sink[1].unsignedIntValue);
+           sink[1].unsignedIntValue, mode);
 
         LPRun(^(BOOL ok, NSString *summary) {
             NSMutableDictionary *state = LPLoadMatrix();
@@ -539,10 +556,10 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
             [state removeObjectForKey:@"attempting"];
             LPSaveMatrix(state);
             if (finished) {
-                finished(ok, [NSString stringWithFormat:@"[%lu/%lu %u/%u] %@",
+                finished(ok, [NSString stringWithFormat:@"[%lu/%lu %u/%u m%d] %@",
                     (unsigned long)index + 1, (unsigned long)candidates.count,
                     sink[0].unsignedIntValue, sink[1].unsignedIntValue,
-                    summary ?: @""]);
+                    mode, summary ?: @""]);
             }
         });
     });
