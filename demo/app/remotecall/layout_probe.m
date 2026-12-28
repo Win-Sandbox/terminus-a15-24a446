@@ -29,6 +29,8 @@ static int gReads;
 static NSMutableArray<NSString *> *gLines;
 static uint64_t gFailPage;
 static int gCandidates;
+static int gBulkOK;
+static int gPages;
 
 static void LP(NSString *format, ...)
 {
@@ -95,18 +97,28 @@ static BOOL LPFindAllProc(LPAllProc *out)
     KRWInfo info = krw_info();
     uint64_t start = info.kernelBase + kDataStartDelta;
     uint64_t end = info.kernelBase + kDataEndDelta;
+    // KRWInfo only exposes the write-proof window inside the scratch region
+    // (scratch + proofOffset, span 0x40), not the whole 0x3000 scratch page.
+    // Gate on containment instead of the end-of-__DATA identity: a different
+    // profile can legitimately place the proof window anywhere in __DATA.
     if (info.reversibleScratchBase &&
-        info.reversibleScratchBase + info.reversibleScratchSize != end) {
-        LP(@"skip: scratch %#llx+%#zx does not end at __DATA end %#llx",
-           info.reversibleScratchBase, info.reversibleScratchSize, end);
+        (info.reversibleScratchBase < start ||
+         info.reversibleScratchBase + info.reversibleScratchSize > end)) {
+        LP(@"skip: proof %#llx+%#zx outside scan window %#llx..%#llx",
+           info.reversibleScratchBase, info.reversibleScratchSize, start, end);
         return NO;
     }
+    LP(@"proof window %#llx+%#zx inside %#llx..%#llx",
+       info.reversibleScratchBase, info.reversibleScratchSize, start, end);
     LP(@"scanning __DATA %#llx..%#llx (%llu bytes)", start, end,
        (unsigned long long)(end - start));
 
     NSMutableData *block = [NSMutableData dataWithLength:kBlockSize];
     int candidates = 0;
     for (uint64_t page = start; page < end; page += kBlockSize) {
+        if (((++gPages) % 32) == 0) {
+            LP(@"scan %#llx candidates=%d reads=%d", page, candidates, gReads);
+        }
         if (!LPRead(page, block.mutableBytes, kBlockSize)) {
             gFailPage = page;
             LP(@"read failed at %#llx", page);
@@ -308,6 +320,7 @@ static void LPRun(void (^finished)(BOOL, NSString *))
     }
 
     if (krw_kread_bulk_session_begin() == KRWStatusOK) {
+        gBulkOK = 1;
         LP(@"bulk read session open");
     } else {
         LP(@"bulk session unavailable, using the plain read path");
@@ -320,6 +333,8 @@ static void LPRun(void (^finished)(BOOL, NSString *))
         result[@"read_fail_page"] = @(gFailPage);
         result[@"pointer_candidates"] = @(gCandidates);
         result[@"reads_used"] = @(gReads);
+        result[@"bulk_session"] = @(gBulkOK);
+        result[@"pages_scanned"] = @(gPages);
         KRWInfo info = krw_info();
         result[@"kernel_base"] = @(info.kernelBase);
         result[@"scratch_base"] = @(info.reversibleScratchBase);
@@ -407,6 +422,8 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
     gReads = 0;
     gFailPage = 0;
     gCandidates = 0;
+    gBulkOK = 0;
+    gPages = 0;
     gLines = [NSMutableArray array];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         LPRun(finished);
