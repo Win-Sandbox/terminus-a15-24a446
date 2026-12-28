@@ -416,6 +416,41 @@ static void LPRun(void (^finished)(BOOL, NSString *))
     if (finished) finished(ok, summary);
 }
 
+#pragma mark - sink sweep
+
+// Candidate read-sink plane pairs. 235/236 is the H11/H12 value derived from
+// 24B156; the rest are the other frames the same consumer can reach. The
+// sweep is crash-safe: the running candidate is persisted before the ANE
+// model is built, so a panic costs one launch, not one rebuild.
+static NSArray<NSArray<NSNumber *> *> *LPSinkCandidates(void)
+{
+    return @[
+        @[ @235, @236 ],   // legacy H11/H12 pair
+        @[ @237, @238 ],   // H16/H18 pair
+        @[ @251, @252 ],   // forged-context pair
+        @[ @87, @88 ],     // immediate-frame diagnostic
+        @[ @103, @104 ],   // immediate-frame diagnostic (high)
+    ];
+}
+
+static NSString *LPMatrixPath(void)
+{
+    return [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Documents/probe_matrix.json"];
+}
+
+static NSMutableDictionary *LPLoadMatrix(void)
+{
+    NSDictionary *saved =
+        [NSDictionary dictionaryWithContentsOfFile:LPMatrixPath()];
+    return saved ? [saved mutableCopy] : [NSMutableDictionary dictionary];
+}
+
+static void LPSaveMatrix(NSDictionary *matrix)
+{
+    [matrix writeToFile:LPMatrixPath() atomically:YES];
+}
+
 void LayoutProbeStart(void (^finished)(BOOL, NSString *))
 {
     gLog = nil;
@@ -426,6 +461,66 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
     gPages = 0;
     gLines = [NSMutableArray array];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        LPRun(finished);
+        NSArray<NSArray<NSNumber *> *> *candidates = LPSinkCandidates();
+        NSMutableDictionary *matrix = LPLoadMatrix();
+        NSUInteger index = [matrix[@"index"] unsignedIntegerValue];
+        NSMutableArray *results = matrix[@"results"] ? [matrix[@"results"] mutableCopy]
+                                                    : [NSMutableArray array];
+
+        // A pending "attempting" marker with no result means the previous run
+        // died inside that candidate (panic / jetsam). Record and move on.
+        if (index < candidates.count && matrix[@"attempting"] &&
+            [matrix[@"attempting"] unsignedIntegerValue] == index) {
+            [results addObject:@{ @"sink" : candidates[index],
+                                  @"result" : @"crashed" }];
+            index++;
+            matrix[@"index"] = @(index);
+            matrix[@"results"] = results;
+            [matrix removeObjectForKey:@"attempting"];
+            LPSaveMatrix(matrix);
+        }
+
+        if (index >= candidates.count) {
+            krw_probe_override_sink(0, 0);
+            NSMutableArray<NSString *> *summary = [NSMutableArray array];
+            for (NSDictionary *entry in results) {
+                NSArray *sink = entry[@"sink"];
+                [summary addObject:[NSString stringWithFormat:@"%@/%@:%@",
+                    sink.count > 0 ? sink[0] : @"?",
+                    sink.count > 1 ? sink[1] : @"?",
+                    entry[@"result"] ?: entry[@"summary"] ?: @"?"]];
+            }
+            if (finished) finished(YES, [NSString stringWithFormat:@"sweep done — %@",
+                                         [summary componentsJoinedByString:@", "]]);
+            return;
+        }
+
+        NSArray<NSNumber *> *sink = candidates[index];
+        krw_probe_override_sink(sink[0].unsignedIntValue, sink[1].unsignedIntValue);
+        matrix[@"attempting"] = @(index);
+        matrix[@"index"] = @(index);
+        matrix[@"results"] = results;
+        LPSaveMatrix(matrix);
+        LP(@"sweep candidate %lu/%lu sink=%u/%u", (unsigned long)index + 1,
+           (unsigned long)candidates.count, sink[0].unsignedIntValue,
+           sink[1].unsignedIntValue);
+
+        LPRun(^(BOOL ok, NSString *summary) {
+            NSMutableDictionary *state = LPLoadMatrix();
+            NSMutableArray *done = state[@"results"] ? [state[@"results"] mutableCopy]
+                                                    : [NSMutableArray array];
+            [done addObject:@{ @"sink" : sink, @"ok" : @(ok),
+                               @"summary" : summary ?: @"" }];
+            state[@"results"] = done;
+            state[@"index"] = @(index + 1);
+            [state removeObjectForKey:@"attempting"];
+            LPSaveMatrix(state);
+            if (finished) {
+                finished(ok, [NSString stringWithFormat:@"[%lu/%lu %u/%u] %@",
+                    (unsigned long)index + 1, (unsigned long)candidates.count,
+                    sink[0].unsignedIntValue, sink[1].unsignedIntValue,
+                    summary ?: @""]);
+            }
+        });
     });
 }

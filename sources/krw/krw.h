@@ -98,6 +98,12 @@ FOUNDATION_EXPORT BOOL krw_is_ready(void);
 FOUNDATION_EXPORT KRWInfo krw_info(void);
 FOUNDATION_EXPORT NSString *krw_last_error(void);
 FOUNDATION_EXPORT int krw_run_probe(void);
+/// Probe-only: override the profile's read sink planes at runtime so a single
+/// build can sweep candidate geometries. Passing 0,0 restores the profile.
+/// Any nonzero override also bypasses the H11 admission-count gate, because
+/// the gate's snapshot word is a live counter on some builds.
+FOUNDATION_EXPORT void krw_probe_override_sink(uint32_t low, uint32_t high);
+
 /// Bounded read/write/restore regression for the acknowledged bulk backend.
 FOUNDATION_EXPORT int krw_run_bulk_probe(void);
 

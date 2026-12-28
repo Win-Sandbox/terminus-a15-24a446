@@ -122,6 +122,15 @@ _Static_assert(HOST_VM_INFO64_COUNT == 0x68,
 _Static_assert(HOST_EXTMOD_INFO64_COUNT == 0x0c,
                "HOST_EXTMOD_INFO64 count changed");
 
+static uint32_t gProbeSinkLow;
+static uint32_t gProbeSinkHigh;
+
+void krw_probe_override_sink(uint32_t low, uint32_t high)
+{
+    gProbeSinkLow = low;
+    gProbeSinkHigh = high;
+}
+
 static BOOL IsCanonicalKernelAddress(uint64_t address) {
     // Kernel MTE logical tags occupy bits 59:56. Normalize only that nibble
     // for the range check while retaining the original tagged address for IO.
@@ -3450,11 +3459,17 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     uint64_t forgedReadSink = relay;
     uint32_t readSinkLowPlane = _profile->readSinkLowPlane;
     uint32_t readSinkHighPlane = _profile->readSinkHighPlane;
+    if (gProbeSinkLow && gProbeSinkHigh == gProbeSinkLow + 1) {
+        readSinkLowPlane = gProbeSinkLow;
+        readSinkHighPlane = gProbeSinkHigh;
+        _readContextReady = NO;
+    }
     uint32_t readContextLowPlane = 251;
     uint32_t readContextHighPlane = readContextLowPlane + 1;
     if (readSinkHighPlane != readSinkLowPlane + 1 ||
-        (h12NativeReadCarrier ? readSinkLowPlane != 235 :
-         (readSinkLowPlane != 235 && readSinkLowPlane != 237))) {
+        (!gProbeSinkLow &&
+         (h12NativeReadCarrier ? readSinkLowPlane != 235 :
+          (readSinkLowPlane != 235 && readSinkLowPlane != 237)))) {
         return [self fail:@"profile read sink planes are unsupported"
                          code:34 error:error];
     }
@@ -3548,7 +3563,10 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             [self emit:[NSString stringWithFormat:
                 @"H12_COUNT_GATE cleared=%d count=0x%08x", cleared, gateCount]];
         }
-        if (gateCount > 0x100) {
+        if (gateCount > 0x100 && gProbeSinkLow) {
+            [self emit:[NSString stringWithFormat:
+                @"H12_COUNT_GATE bypassed count=0x%08x", gateCount]];
+        } else if (gateCount > 0x100) {
             NSError *ignored = nil;
             if (!_readPrimeOnly) {
                 [self zero64AtAddress:control + 8 error:&ignored];
