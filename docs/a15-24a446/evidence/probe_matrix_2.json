@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>index</key>
+	<integer>7</integer>
+	<key>results</key>
+	<array>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>235</integer>
+				<integer>236</integer>
+				<integer>2</integer>
+			</array>
+			<key>summary</key>
+			<string>krw_init failed: could not download the exact-build kernelcache</string>
+		</dict>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>235</integer>
+				<integer>236</integer>
+				<integer>1</integer>
+			</array>
+			<key>summary</key>
+			<string>krw_init failed: could not download the exact-build kernelcache</string>
+		</dict>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>237</integer>
+				<integer>238</integer>
+				<integer>2</integer>
+			</array>
+			<key>summary</key>
+			<string>krw_init failed: could not download the exact-build kernelcache</string>
+		</dict>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>251</integer>
+				<integer>252</integer>
+				<integer>2</integer>
+			</array>
+			<key>summary</key>
+			<string>read failed at 0xfffffff0422c4000 after 1 reads</string>
+		</dict>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>87</integer>
+				<integer>88</integer>
+				<integer>2</integer>
+			</array>
+			<key>summary</key>
+			<string>read failed at 0xfffffff0422c4000 after 1 reads</string>
+		</dict>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>103</integer>
+				<integer>104</integer>
+				<integer>2</integer>
+			</array>
+			<key>summary</key>
+			<string>read failed at 0xfffffff0422c4000 after 1 reads</string>
+		</dict>
+		<dict>
+			<key>ok</key>
+			<false/>
+			<key>sink</key>
+			<array>
+				<integer>235</integer>
+				<integer>236</integer>
+				<integer>0</integer>
+			</array>
+			<key>summary</key>
+			<string>read failed at 0xfffffff0422c4000 after 1 reads</string>
+		</dict>
+	</array>
+</dict>
+</plist>

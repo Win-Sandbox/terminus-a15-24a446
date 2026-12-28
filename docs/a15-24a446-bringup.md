@@ -1,0 +1,227 @@
+# A15（iPhone 13 Pro） / iOS 27.0.1 (24A446) bring-up notes
+
+本文件记录把 Terminus 的 KRW + RemoteCall demo 移植到 **A15** 的完整过程、已验证结论、
+失败点证据和下一步。所有数字都来自本仓库对应的内核缓存或真机日志，未标注来源的即为推断。
+
+- 设备：iPhone 13 Pro（`iPhone14,2`，d63ap）
+- 系统：iOS 27.0.1，build `24A446`
+- 同一份 kernelcache 也覆盖 `iPhone14,3`（d64ap），ZIP 成员同名同大小
+- 只做 KRW 读 + RemoteCall demo，无越狱链、无持久化
+
+---
+
+## 1. Kernelcache 获取
+
+整包 IPSW 11.3 GB，不下载。Apple CDN 支持 Range（206），只取 ZIP 成员
+`kernelcache.release.iphone14`：
+
+| 项 | 值 |
+|---|---|
+| 压缩成员大小 | 21,104,112 B |
+| 解压后 fileset | 67,108,864 B（0x4000000） |
+| 外层 | IM4P `krnl`，`KernelManagement_host-514.2.2`，未加密 |
+| 内部 | LZFSE `bvx2`，1179 个块，块头 `bvx2` + u32 `n_raw`，求和 = 0x4000000 |
+| kernel sha256 | `d99b7719ad4b367db264a7682806aecaf6e0621c6761d07325a58337319d4238` |
+
+工具：`scripts/fetch_kernelcache.py`（本仓库未附带，见附录 A 的命令）。
+注意：iSH 环境下 `lzfse` CLI 会 segfault，需自写单次 `lzfse_decode_buffer`。
+
+---
+
+## 2. 派生出的 profile
+
+`tools/target_profile.py` 输出 + 段表解析 + 内核表结构核对：
+
+| 字段 | 值 | 来源 |
+|---|---|---|
+| `staticKernelBase` | `0xfffffff00700c000` | 脚本派生 |
+| `imageSize` | `0x3f40000` | 脚本派生 |
+| `traceRingBase` | `0xfffffff00af0c280` | 脚本派生 |
+| `traceRingCounter` | `0xfffffff00af24280` | 脚本派生（+0x1ca28） |
+| `textExecBase` | `0xfffffff00a1ac000` | 脚本派生 |
+| `hostVMInfo64ControlBase` | `0xfffffff00acec0f0` | 脚本派生（表 +0x28） |
+| `hostVMInfo64DataBase` | `0xfffffff00ad7a650` | 脚本派生 |
+| `hostVMInfo64Size` | `0x1a0` | 与 27.x 一致 |
+| `scratchBase` | `0xfffffff00adb9000` | `__DATA` end `0xfffffff00adbc000` − `0x3000` |
+| `bulkReadControlBase` | `0xfffffff00acec1e0` | 内核表 slot 7 |
+| `bulkReadDataBase` | `0xfffffff00ad7a8ec` | entry1 data +0x29c |
+| `bulkReadAckControlBase` | `0xfffffff00acec118` | 内核表 slot 2 |
+| `bulkReadAckDataBase` | `0xfffffff00ad7a7f0` | entry1 data +0x1a0 |
+| `hwxCPUSubtype` | `3` | H11 家族（未在本 build 验证） |
+| `readSinkLow/HighPlane` | `235 / 236` | H11/H12 旧值（未验证，见 §6） |
+
+ANÉ 驱动：`com.apple.driver.AppleH11ANEInterface`（不是 H13），因此复用
+`read_h12_template` / `zero_h12_template` 载体。
+
+### 2.1 host_statistics64 缓存表（已验证）
+
+`0xfffffff00acec0c8`，stride `0x28`，直接读内核缓存得到：
+
+```
+[ 1] 0xfffffff00acec0f0  ptr 0x3d76650 | count 0x68   host_vm_info64
+[ 2] 0xfffffff00acec118  ptr 0x3d767f0 | count 0x0c   ack 槽（12）
+[ 7] 0xfffffff00acec1e0  ptr 0x3d768ec | count 0x04   bulk 槽（4）
+```
+
+指针字段 = VA − `0x7004000`，故 slot 1/2/7 的实际地址与上表一致，偏移差为
+`+0x1a0` / `+0x29c`，与其它 27.x profile 完全同构。
+
+### 2.2 段表
+
+```
+__TEXT        0xfffffff00700c000
+__DATA_CONST  0xfffffff007bb0000 .. 0xfffffff007c84000
+__DATA        0xfffffff00ace8000 .. 0xfffffff00adbc000   (__bss end 0xfffffff00adb9f38)
+fileset entries 251
+```
+
+---
+
+## 3. 构建链
+
+- `demo/Demo.xcodeproj`：`ARCHS=arm64e`，`IPHONEOS_DEPLOYMENT_TARGET=27.0`，Bundle `com.forcequit.demo`
+- 本机只有 **Xcode 26.6 / iOS 26.5 SDK**，`HOST_VM_INFO64` 仍是 62 字（248 B），而 27.0 内核是 104 字（416 B）
+  - 原仓库的 `_Static_assert(sizeof(vm_statistics64_data_t) == 0x1a0)` 因此编译失败
+  - 解决：`sources/krw/vm_stats64_shim.h`，本地定义 `uint32_t words[0x68]`（=416 B）+ 重定义
+    `HOST_VM_INFO64_COUNT=0x68`；`krw.m` 内两处类型引用改为 `vm_statistics64_ios27`
+- 未签名 IPA：`CODE_SIGNING_ALLOWED=NO`，`zip Payload`
+- GitHub Actions：
+  - `build-arm`：`macos-26`，Xcode 26.6
+  - `build-intel`：`macos-15`，`IPHONEOS_DEPLOYMENT_TARGET=18.0` 回退
+  - 原因：macOS arm64 池多次 15 分钟未获分配（`The job was not acquired by Runner of type hosted`），
+    Intel job 1m43s 完成且产物同样是 `arm64e (caps: PAC00)`
+
+---
+
+## 4. 真机探针campaign（按时间顺序）
+
+| # | 构建 | 关键改动 | 结果 | 证据 |
+|---|---|---|---|---|
+| 1 | probe | 首个 `layout probe`，allproc 扫描 | `allproc not found (0 attempts)`，summary 停在 `not started` | `evidence/layout_probe.log` |
+| 2 | probe2 | 强制写 summary + `layout_probe.log` 落盘 | `allproc not found (0 candidates, 0 reads)` | `evidence/layout_probe_1.log` |
+| 3 | probe3 | 放宽 scratch gate（proof 窗口包含性） | 读第 1 页即失败：`H11 read-gate count exceeds 0x100`，count=`0x1e2d5` | `evidence/layout_probe_2.log` |
+| 4 | probe4 | 冻结后清零 gate 字 | `H12_COUNT_GATE cleared=1` 但值不变（`0x2bf0a`），仍 gate 失败 | `evidence/layout_probe_3.log` |
+| 5 | sweep1 | 5 组 sink 平面扫描 | 5/5 同一失败；出现 `copyout observed=0x00025b9100197487`，`restore_verified=0` | `evidence/layout_probe_3.log` |
+| 6 | console | 加实时日志窗口 | 同上，`observed=0x000290c10020dd77` | `evidence/layout_probe_4.log` |
+| 7 | sweep2 | sink × 读模式（relaxed / prime-only） | 前 3 组 `krw_init failed: could not download the exact-build kernelcache`（deinit 触发重新联网）；后 4 组 `restore_verified=0` | `evidence/layout_probe_5.log`, `evidence/probe_matrix_2.json` |
+| 8 | sweep3 | 放弃 deinit、读模式改为每次调用生效、每组独立日志 | 待跑 | — |
+
+### 4.1 gate 计数是活计数器（重要）
+
+同一地址 `relay+0x70` 在连续几次启动中：
+
+```
+0x1e2d5 → 0x2bf0a → 0x316ff → 0x36575 → 0x3b315
+```
+
+单调递增 → 这是 `vm_statistics64` 里的真实统计量（与开机时长相关），
+不是我们写入的值。所以“清零”如果不落地（见 §5.2），gate 每次都会不同地失败。
+
+### 4.2 读到的数据在变（重要）
+
+对同一目标地址 `0xfffffff0422c4000`（= `__DATA` 起点 + slide）：
+
+```
+0x00025b9100197487
+0x000290c10020dd77
+0x0002814600247d83
+```
+
+三次不同。若读路径正确，`__DATA` 起点内容在一次开机内应稳定不变。
+这说明 copyout 的落点/来源并不是目标页，而更像 relay 自身或未初始化槽位。
+
+---
+
+## 5. 已确认可用 / 已确认不可用
+
+### 5.1 可用
+
+- KASLR：`KASLR CACHE HIT slide=0x375dc000 base=0xfffffff03e5e8000`，与静态基址一致
+- `EXACT_SCRATCH`：`base=0xfffffff042395000`（= `0xadb9000 + slide`），82 次 write 完成，`exact_store=ready`
+- 载体加载：`templates verified (read/write_max/write_exact/zero64) hwx_subtype=3`
+- `KRW_API INIT ready capabilities=0xbff`（约 2.1–2.2 s）
+- 说明 §2 的地址表（static base / imageSize / scratch / traceRing / 两个 hostVMInfo64 基址）在 A15 上成立
+
+### 5.2 不可用
+
+| 问题 | 日志证据 | 判断 |
+|---|---|---|
+| bulk ack 槽 | `acknowledgement cache observed 0x0 instead of 0xfffffff0423568ec`；`KBULK END partial=1 ack_ready=0` | flavor 5/count 12 在本 build 未命中 slot 2；候选 slot 8（`0xfffffff00acec208` / backing `0xfffffff00ad76900`） |
+| 所有 store 都不落地 | 每条 `transport=post-store-reject`；清零后值不变 | 写路径在 A15 上语义不同（或恢复目标不可写） |
+| restore 校验恒失败 | `restore_verified=0`，两次 `RESTORE_RETRY` 仍 0 | 与上一条同源 |
+| copyout 数据不稳定 | §4.2 三个不同值 | 读落点错误，而非平面选错（5 组平面同一结果） |
+
+---
+
+## 6. 探针工具本身踩过的坑（避免重复）
+
+1. `KRWInfo.reversibleScratchBase` 返回的是**写证明窗口**（`scratch + proofOffset`，span `0x40`），
+   不是整块 `0x3000` scratch。早期 gate 用“它 + size == __DATA end”判断，直接 0 次扫描。
+2. `krw_deinit()` 会丢掉 KASLR 缓存状态，之后 init 需要联网重新解析 kernelcache，
+   离线时表现为 `could not download the exact-build kernelcache`。扫描期间不要 deinit。
+3. `_readPrimeOnly` 原本只在 init 时读取，运行中改模式无效；现改为每次读现场计算。
+4. `layout_probe.log` 每次运行都覆盖，多候选扫描会丢证据；现在每组另存 `probe_<index>.log`。
+
+---
+
+## 7. 下一步
+
+优先级从高到低：
+
+1. **sweep3 结果**：确认 `mode 2`（放宽 restore 校验）能否让单次读跑通。
+   若通，直接得到 `allproc` 与 proc/task 字段偏移。
+2. **ack 槽自动试探**：往 slot 2 / slot 8 写 sentinel，用 flavor 5/count 12 读回，命中者即 ack 槽。
+3. **离线反汇编**：`AppleH11ANEInterface`（fileset 内 `0xfffffff007440260`），
+   属性分派里 `cmp w23, #0x581` 位于 `0xfffffff008a42954`，其目标 `0xfffffff008a42aa4` 是
+   PlanarMap 处理入口。需要从中反出：A15 的 plane 合法集合、结果写回用的栈槽（对应
+   `readSinkLowPlane`）、以及消费端读取的 count 字段偏移（对应 `aux + 0x48` 假设）。
+4. RemoteCall offsets：`demo/app/remotecall/preflight.m` 目前只放行 24B156；
+   需要新增 `offsets_24a446.h`（msgSend / task_threads / ipc_kmsg / exception 端口偏移）。
+5. overlay：读通道打通后再跑 demo，`revealer_squircle.png`（400×400 描边版）已在包内。
+
+---
+
+## 8. 复现
+
+```bash
+# 1) 取内核缓存并解压（详见附录 A）
+# 2) 派生地址
+python3 tools/target_profile.py kernelcache.dec --machine iPhone14,2 --build 24A446 --templates resources
+
+# 3) 构建（未签名）
+xcodebuild -project demo/Demo.xcodeproj -target Demo -configuration Release \
+  -sdk iphoneos ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+# 4) 真机：点 layout probe，底部控制台看实时日志
+#    结果落在 Documents/layout_probe.json、Documents/layout_probe.log、
+#    Documents/probe_matrix.json、Documents/probe_<index>.log
+```
+
+扫描候选（`demo/app/remotecall/layout_probe.m` 的 `LPSinkCandidates`）：
+
+```
+235/236 m2 → 235/236 m1 → 237/238 m2 → 251/252 m2 → 87/88 m2 → 103/104 m2 → 235/236 m0
+```
+
+`m0` = 默认（冻结 + 精确恢复），`m1` = prime-only（不冻结），`m2` = 放宽恢复校验。
+`probe_matrix.json` 记录进度，进程崩溃后下次启动自动跳过并记 `crashed`。
+
+---
+
+## 附录 A：只取 kernelcache 的 Range 流程
+
+```
+HEAD ipsw -> total
+Range total-65536 .. total-1      -> EOCD / ZIP64 locator
+Range cd_off .. cd_off+cd_size-1  -> central directory, 找 kernelcache.release.iphone14
+Range member_off .. +csize        -> 21,104,112 B
+inflate (raw deflate)             -> 21,124,088 B IM4P
+lzfse_decode_buffer(bvx2)         -> 67,108,864 B fileset
+```
+
+## 附录 B：证据文件
+
+`docs/a15-24a446/evidence/` 下按采集顺序保存了每次真机的
+`layout_probe*.log`、`layout_probe*.json` 与 `probe_matrix*.json`（plist 格式）。
+日志中的地址均带 slide `0x375dc000`。

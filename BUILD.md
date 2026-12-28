@@ -32,6 +32,12 @@ git push -u origin main
 4. 若上次运行留下 `Documents/bulk_session.open`，重启设备后再跑。
 5. 该 profile 未做真机验证：`readSinkLowPlane/HighPlane = 235/236`、`hwxCPUSubtype = 3`、`exactBindVectorOffset = 0x160` 沿用 H11/H12；若 ANE 阶段失败或 panic，把 `Documents/Demo.log` 与 panic 的 `far:` 地址保留下来。
 
+## 详细记录
+
+见 [`docs/a15-24a446-bringup.md`](docs/a15-24a446-bringup.md)：kernelcache 获取、派生地址、构建链、
+7 轮真机探针的结果与证据、已知失败点和下一步。原始日志在
+[`docs/a15-24a446/evidence/`](docs/a15-24a446/evidence/)。
+
 ## 已核验内容
 
 | 项目 | 状态 |

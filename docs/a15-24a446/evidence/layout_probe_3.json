@@ -1,0 +1,15 @@
+{
+  "pointer_candidates" : 0,
+  "reads_used" : 1,
+  "machine" : "iPhone14,2\/14,3",
+  "note" : "read-only derivation; every value needs a second independent confirmation before it opens the gate",
+  "kernel_base" : 18446744006036455424,
+  "read_fail_page" : 18446744006100271104,
+  "bulk_session" : 0,
+  "reads" : 1,
+  "scratch_base" : 18446744006101137424,
+  "scratch_size" : 64,
+  "allproc" : "not found",
+  "pages_scanned" : 1,
+  "build" : "24A446"
+}
