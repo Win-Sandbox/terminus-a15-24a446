@@ -29,6 +29,15 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/out" \
             build
 
+      - name: A15 layout gate (report only)
+        continue-on-error: true
+        run: |
+          python3 tests/audit_static.py
+          python3 demo/tests/audit_static.py
+          # The 60-field A15 table is still closed; this prints the state
+          # without gating the IPA build.
+          python3 tools/a15_offsets.py --report-only | head -5 || true
+
       - name: Package Payload
         run: |
           test -d out/Demo.app || { echo "Demo.app missing"; ls -R out | head -50; exit 1; }

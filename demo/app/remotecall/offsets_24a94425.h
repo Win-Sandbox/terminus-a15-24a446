@@ -197,6 +197,71 @@ static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsets24A94425 = {
 };
 
 /*
+ * iPhone14,2 / iPhone14,3 (A15, d63ap/d64ap) / 24A446  -  TEMPLATE, all zero.
+ *
+ * A15 is not arm64e.x1: the 24A94425 table above carries layout values that
+ * the header itself documents as x1-specific (thread_machine_cpu_data 0x1b8,
+ * thread_size 0x5e8, non-aligned proc_name 0x56d).  Copying those onto a
+ * d63ap kernel walks thread_t -> tro at the wrong offset and panics.
+ *
+ * Every entry below must come from kernelcache.release.iphone14 (24A446):
+ * either disassembly of the named call sites, or the XNU 27.0 layout probes
+ * in tools/remotecall_layout/ rebuilt against the matching headers.
+ *
+ * allproc == 0 keeps the slot closed: KRWDuoRemoteCallOffsetsForCurrentTarget()
+ * returns NULL and duo_milestone.m's readiness check refuses the run instead of
+ * dereferencing a placeholder.
+ */
+static const KRWDuoRemoteCallOffsets kKRWDuoRemoteCallOffsetsA15_24A446 = {
+    /* KASLR-static globals: A15 __DATA is not at the A19 addresses. */
+    .allproc = 0,                            /* TODO */
+    .pid_hash_descriptor = 0,                /* TODO */
+    .platform_task_policy = 0,               /* TODO */
+
+    /* structural: p_list / tro_owner are the first member. */
+    .proc_list_next = 0,    .proc_ro = 0,           .proc_ro_ucred = 0,
+    .proc_pid = 0,          .proc_name = 0,         .proc_task = 0,
+    .proc_pid_hash_link = 0, .proc_uthlist = 0,
+    .proc_sigacts = 0,      .proc_sigmask = 0,
+    .proc_sigignore = 0,    .proc_sigcatch = 0,
+
+    .task_threads = 0,      .task_map = 0,          .task_itk_space = 0,
+    .task_exc_guard = 0,    .task_map_access_flags = 0,
+    .task_shared_region_slide = 0,
+
+    .vm_map_pmap = 0,
+
+    .pmap_tte = 0,          .pmap_ttep = 0,         .pmap_min = 0,
+    .pmap_max = 0,          .pmap_pt_attr = 0,
+
+    .thread_task_threads = 0, .thread_t_tro = 0,    .thread_options = 0,
+    .thread_machine_flags = 0, .thread_control_port = 0,
+    .thread_machine_user_state = 0, .thread_machine_kstackptr = 0,
+    .thread_machine_cpu_data = 0, .thread_rop_pid = 0,
+    .thread_jop_pid = 0,    .thread_mutex_lck_mtx_data = 0,
+    .thread_ctid = 0,       .thread_mach_exc_os_reason = 0,
+    .thread_mach_exc_type = 0, .thread_mach_exc_code = 0,
+    .thread_mach_exc_subcode = 0, .thread_ipc_active = 0,
+    .thread_ast = 0,        .thread_size = 0,
+
+    .cpu_active_thread = 0, .cpu_pending_ast = 0,
+
+    .uthread_siglist = 0,   .uthread_sigmask = 0,   .uthread_list = 0,
+    /* DERIVED (A15): zinit("threads", 0x790, ...) at 0xfffffff00aa2eef4,
+     * thread_zone global 0xfffffff007bbee20.  The x1 table's 0x7e8 is
+     * 0x58 larger, so every field past thread_t_tro shifts. */
+    .thread_zone_element_size = 0x790,
+
+    .thread_ro_owner = 0, /* structural: first member */
+                            .thread_ro_task = 0,    .thread_ro_exc_actions = 0,
+
+    .arm_kernel_saved_state_sp = 0,
+
+    .ipc_space_table = 0,   .ipc_entry_object = 0,
+    .ipc_entry_size = 0,    .ipc_port_kobject = 0,
+};
+
+/*
  * The iPhone19,2 / 24A446 kernel has the same arm64e.x1 structure layout as
  * iPhone19,4 / 24A94425.  The corresponding code sites are instruction-for-
  * instruction matches at a -0x4000 VM shift.  Only these two late __DATA
@@ -208,6 +273,7 @@ typedef enum {
     KRWDuoRemoteCallTargetUnsupported = 0,
     KRWDuoRemoteCallTarget24A94425,
     KRWDuoRemoteCallTarget24A446,
+    KRWDuoRemoteCallTargetA15_24A446,
 } KRWDuoRemoteCallTarget;
 
 static inline int KRWDuoSystemValueEquals(const char *name,
@@ -234,6 +300,10 @@ static inline KRWDuoRemoteCallTarget KRWDuoRemoteCallCurrentTarget(void)
         } else if (KRWDuoSystemValueEquals("hw.machine", "iPhone19,2") &&
                    KRWDuoSystemValueEquals("kern.osversion", "24A446")) {
             target = KRWDuoRemoteCallTarget24A446;
+        } else if ((KRWDuoSystemValueEquals("hw.machine", "iPhone14,2") ||
+                    KRWDuoSystemValueEquals("hw.machine", "iPhone14,3")) &&
+                   KRWDuoSystemValueEquals("kern.osversion", "24A446")) {
+            target = KRWDuoRemoteCallTargetA15_24A446;
         } else {
             target = KRWDuoRemoteCallTargetUnsupported;
         }
@@ -258,6 +328,12 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
             offsets.platform_task_policy = UINT64_C(0xfffffe0007ee4d88);
         });
         return &offsets;
+    }
+    if (target == KRWDuoRemoteCallTargetA15_24A446) {
+        /* Closed until the template above is filled from the exact-build
+         * kernelcache; .allproc == 0 is the "not derived" marker. */
+        if (kKRWDuoRemoteCallOffsetsA15_24A446.allproc == 0) return NULL;
+        return &kKRWDuoRemoteCallOffsetsA15_24A446;
     }
     return NULL;
 }

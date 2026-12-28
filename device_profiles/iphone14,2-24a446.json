@@ -2,7 +2,7 @@
   "schema": 1,
   "machine": "iPhone14,2",
   "build": "24A446",
-  "status": "derived + table-verified",
+  "status": "derived + table-verified + reproduced",
   "note": "Derived in-sandbox from the Apple IPSW kernelcache member kernelcache.release.iphone14 (21,104,112 bytes compressed -> 67,108,864 bytes raw fileset). iPhone14,3 ships the identical member (same name, same size), so one address set covers both models.",
   "ane_interface": "com.apple.driver.AppleH11ANEInterface",
   "kernel_sha256": "d99b7719ad4b367db264a7682806aecaf6e0621c6761d07325a58337319d4238",
@@ -45,5 +45,35 @@
   "inferred": {
     "scratch": "__DATA end 0xfffffff00adbc000 minus 0x3000",
     "bulk_read_slots": "VERIFIED against the kernel table at 0xfffffff00acec0c8: slot 7 count=4, slot 2 count=0x0c=12, and the backing pointers at slot1/2/7 are 0x3d76650/0x3d767f0/0x3d768ec (deltas +0x1a0 / +0x29c from entry 1), matching hostVMInfo64DataBase 0xfffffff00ad7a650 plus the same deltas."
+  },
+  "reproduction": {
+    "ipsw": "iPhone14,2_27.0.1_24A446_Restore.ipsw",
+    "ipsw_size": 11278551345,
+    "ipsw_sha256_meta": "84b70a15d9c1aee8f5830aefdcb4fc13dbdced3dde7289355d7598bdd13fb830",
+    "member": "kernelcache.release.iphone14",
+    "member_compressed_size": 21104112,
+    "member_container_sha256": "88a05c10385e26203440f41464cdb88f36e87f6d4ac89fe63041b3c59f920dc0",
+    "container": "ASN.1 DER IM4P, LZFSE payload at 0x37",
+    "fileset_size": 67108864,
+    "fileset_sha256": "d99b7719ad4b367db264a7682806aecaf6e0621c6761d07325a58337319d4238",
+    "tool": "python3 tools/partial_kernelcache.py <range fetch> + tools/target_profile.py",
+    "note": "All addresses in this file were recomputed from the fileset above and match exactly."
+  },
+  "verification_workspace": {
+    "krw_address_profile": "reproduced byte-for-byte from the fileset; every address in this file recomputed and identical",
+    "demo_layout_table": "NOT derived - see iphone14,2-24a446.layout.md; 3 of 60 fields decided, gate stays closed",
+    "layout_proven": {
+      "thread_zone_element_size": "0x790",
+      "thread_zone_global": "0xfffffff007bbee20",
+      "threads_zinit_call_site": "0xfffffff00aa2eef4",
+      "pmap_zone_element_size": "0xa0",
+      "a19_thread_element_size_for_contrast": "0x7e8"
+    },
+    "layout_negative": [
+      "string 'ipc.entry' absent from com.apple.kernel",
+      "string 'uthread' has no adrp/add xref in __TEXT_EXEC",
+      "zone_create-based zones expose no size immediate to the scanner"
+    ],
+    "gates": "python3 tools/a15_offsets.py --kernelcache <fileset> exits 1 until the 60-field table is complete and consistent"
   }
 }

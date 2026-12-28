@@ -35,5 +35,12 @@ RCDemoTarget RCDemoCurrentTarget(NSString **machineOut, NSString **buildOut)
         [build isEqualToString:@"24A446"]) {
         return RCDemoTargetX1Phone24A446;
     }
+    // A15 (d63ap/d64ap).  Same kernelcache.release.iphone14 member on both
+    // models, so the profile row and the address set are shared.
+    if (([machine isEqualToString:@"iPhone14,2"] ||
+         [machine isEqualToString:@"iPhone14,3"]) &&
+        [build isEqualToString:@"24A446"]) {
+        return RCDemoTargetA15Phone24A446;
+    }
     return RCDemoTargetUnsupported;
 }

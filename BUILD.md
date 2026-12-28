@@ -43,3 +43,24 @@ git push -u origin main
 | `tests/audit_static.py` | PASS |
 
 本变体只保留原有 KRW + RemoteCall demo 逻辑，不含越狱完整链、不含持久化。
+
+## A15 demo 侧状态（2026-12-28）
+
+demo 的 RemoteCall 闸门已接 A15：
+
+- `demo/app/demo_target.h` / `.m`：`RCDemoTargetA15Phone24A446`（iPhone14,2 / 14,3 + 24A446）
+- `demo/app/demo_run.m`：走 `RunDuo` 的 x1 分支
+- `demo/app/remotecall/offsets_24a94425.h`：`KRWDuoRemoteCallTargetA15_24A446` + 60 字段模板
+
+**但布局表还没填**，所以真机点 do it 会在 `duo_milestone.m:419` 的就绪检查处
+失败（`KRWDuoRemoteCallOffsetsForCurrentTarget()` 返回 NULL），不会带占位地址进内核。
+这是有意为之：占位地址进内核 = panic 或写偏。
+
+静态闸门：
+
+```bash
+python3 tools/a15_offsets.py --kernelcache .fwcache/kernelcache.iphone14.fileset
+# fields=60 filled=3 missing=57 -> exit 1，槽位保持关闭
+```
+
+已证/未证的完整推导记录见 `device_profiles/iphone14,2-24a446.layout.md`。

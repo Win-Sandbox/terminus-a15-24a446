@@ -33,8 +33,12 @@ def main() -> None:
         "24A446",
         "iPhone19,4",
         "24A94425",
+        "iPhone14,2",
+        "iPhone14,3",
+        "RCDemoTargetA15Phone24A446",
     ):
         assert value in targets
+    assert "RCDemoTargetA15Phone24A446" in runner
     assert "RCDemoTargetUnsupported" in runner
     assert "krw_duo_remote_call" in runner
     assert "bulk_session.open" in lease
@@ -53,6 +57,11 @@ def main() -> None:
         assert invariant in duo
     for value in ("0xfffffe000b7c8840", "0xfffffe000b87f948"):
         assert value in offsets
+    # A15 slot exists and stays closed (allproc == 0) until derived.
+    assert "KRWDuoRemoteCallTargetA15_24A446" in offsets
+    assert "kKRWDuoRemoteCallOffsetsA15_24A446" in offsets
+    assert "KRWDuoRemoteCallTargetA15_24A446.allproc == 0" not in offsets
+    assert "kKRWDuoRemoteCallOffsetsA15_24A446.allproc == 0" in offsets
 
     print("PASS")
 
