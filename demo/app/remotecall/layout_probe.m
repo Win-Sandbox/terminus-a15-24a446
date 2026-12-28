@@ -26,6 +26,9 @@ static const uint64_t kDataEndDelta = 0x3db0000;
 
 static krw_log_block_t gLog;
 static int gReads;
+static NSMutableArray<NSString *> *gLines;
+static uint64_t gFailPage;
+static int gCandidates;
 
 static void LP(NSString *format, ...)
 {
@@ -34,6 +37,7 @@ static void LP(NSString *format, ...)
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSLog(@"[probe] %@", line);
+    if (gLines) [gLines addObject:line];
     if (gLog) gLog(line);
 }
 
@@ -104,6 +108,7 @@ static BOOL LPFindAllProc(LPAllProc *out)
     int candidates = 0;
     for (uint64_t page = start; page < end; page += kBlockSize) {
         if (!LPRead(page, block.mutableBytes, kBlockSize)) {
+            gFailPage = page;
             LP(@"read failed at %#llx", page);
             break;
         }
@@ -125,6 +130,7 @@ static BOOL LPFindAllProc(LPAllProc *out)
             }
         }
     }
+    gCandidates = candidates;
     LP(@"allproc not found (%d pointer candidates)", candidates);
     return NO;
 }
@@ -311,6 +317,18 @@ static void LPRun(void (^finished)(BOOL, NSString *))
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     if (!LPFindAllProc(&allproc)) {
         result[@"allproc"] = @"not found";
+        result[@"read_fail_page"] = @(gFailPage);
+        result[@"pointer_candidates"] = @(gCandidates);
+        result[@"reads_used"] = @(gReads);
+        KRWInfo info = krw_info();
+        result[@"kernel_base"] = @(info.kernelBase);
+        result[@"scratch_base"] = @(info.reversibleScratchBase);
+        result[@"scratch_size"] = @(info.reversibleScratchSize);
+        summary = gFailPage
+            ? [NSString stringWithFormat:@"read failed at %#llx after %d reads",
+                                          gFailPage, gReads]
+            : [NSString stringWithFormat:@"allproc not found (%d candidates, %d reads)",
+                                          gCandidates, gReads];
     } else {
         uint64_t procs[kMaxProcs] = {0};
         void *buffers[kMaxProcs] = {0};
@@ -371,6 +389,13 @@ static void LPRun(void (^finished)(BOOL, NSString *))
     result[@"build"] = @"24A446";
     result[@"note"] = @"read-only derivation; every value needs a second "
                       @"independent confirmation before it opens the gate";
+    if (gLines.count) {
+        NSString *logPath = [NSHomeDirectory()
+            stringByAppendingPathComponent:@"Documents/layout_probe.log"];
+        [[gLines componentsJoinedByString:@"\n"]
+            writeToFile:logPath atomically:YES encoding:NSUTF8StringEncoding
+                  error:NULL];
+    }
     LPWriteResult(result);
     LP(@"%@ -> %@", summary, LPResultPath());
     if (finished) finished(ok, summary);
@@ -380,6 +405,9 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
 {
     gLog = nil;
     gReads = 0;
+    gFailPage = 0;
+    gCandidates = 0;
+    gLines = [NSMutableArray array];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         LPRun(finished);
     });
