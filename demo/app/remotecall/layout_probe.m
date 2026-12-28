@@ -27,6 +27,7 @@ static const uint64_t kDataEndDelta = 0x3db0000;
 static krw_log_block_t gLog;
 static int gReads;
 static NSMutableArray<NSString *> *gLines;
+static NSObject *gLinesLock;
 static uint64_t gFailPage;
 static int gCandidates;
 static int gBulkOK;
@@ -39,7 +40,13 @@ static void LP(NSString *format, ...)
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSLog(@"[probe] %@", line);
-    if (gLines) [gLines addObject:line];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gLinesLock = [NSObject new]; });
+    @synchronized (gLinesLock) {
+        if (!gLines) gLines = [NSMutableArray array];
+        [gLines addObject:line];
+        while (gLines.count > 4000) [gLines removeObjectAtIndex:0];
+    }
     if (gLog) gLog(line);
 }
 
@@ -414,6 +421,22 @@ static void LPRun(void (^finished)(BOOL, NSString *))
     LPWriteResult(result);
     LP(@"%@ -> %@", summary, LPResultPath());
     if (finished) finished(ok, summary);
+}
+
+NSString *LayoutProbeTail(NSUInteger maxLines)
+{
+    NSMutableString *out = [NSMutableString string];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gLinesLock = [NSObject new]; });
+    @synchronized (gLinesLock) {
+        NSUInteger count = gLines.count;
+        NSUInteger start = count > maxLines ? count - maxLines : 0;
+        for (NSUInteger i = start; i < count; i++) {
+            [out appendString:gLines[i]];
+            [out appendString:@"\n"];
+        }
+    }
+    return out;
 }
 
 #pragma mark - sink sweep

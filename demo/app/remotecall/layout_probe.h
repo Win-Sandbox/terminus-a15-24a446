@@ -17,4 +17,8 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT void LayoutProbeStart(void (^ _Nullable finished)(
     BOOL ok, NSString *summary));
 
+/// Last `maxLines` probe lines, newest last. Safe to call from the main thread
+/// while a probe is running; used by the in-app live console.
+FOUNDATION_EXPORT NSString *LayoutProbeTail(NSUInteger maxLines);
+
 NS_ASSUME_NONNULL_END

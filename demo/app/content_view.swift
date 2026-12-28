@@ -16,6 +16,11 @@ struct ContentView: View {
 
     @State private var phase: Phase = .idle
     @State private var probeSummary: String = ""
+    @State private var consoleText: String = ""
+    @State private var consoleOpen: Bool = true
+
+    private let consoleTimer = Timer.publish(every: 0.4, on: .main, in: .common)
+        .autoconnect()
 
     private var title: String {
         switch phase {
@@ -64,6 +69,48 @@ struct ContentView: View {
         }
         .navigationTitle("Demo")
         .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if consoleOpen {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("log")
+                            .font(.caption2.monospaced())
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Button("clear") { consoleText = "" }
+                            .font(.caption2)
+                        Button("hide") { consoleOpen = false }
+                            .font(.caption2)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            Text(consoleText.isEmpty ? "(idle)" : consoleText)
+                                .font(.system(size: 9, design: .monospaced))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(6)
+                                .id("tail")
+                        }
+                        .frame(height: 240)
+                        .background(Color.black.opacity(0.85))
+                        .onChange(of: consoleText) { _ in
+                            proxy.scrollTo("tail", anchor: .bottom)
+                        }
+                    }
+                }
+                .background(.ultraThinMaterial)
+            } else {
+                Button("show log") { consoleOpen = true }
+                    .font(.caption2)
+            }
+        }
+        .onReceive(consoleTimer) { _ in
+            guard consoleOpen else { return }
+            let tail = LayoutProbeTail(300)
+            if tail != consoleText { consoleText = tail }
+        }
         .onAppear {
             if CommandLine.arguments.contains("--auto-run") {
                 // Give the first frame a moment to render before starting.
