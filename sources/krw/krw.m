@@ -125,6 +125,7 @@ _Static_assert(HOST_EXTMOD_INFO64_COUNT == 0x0c,
 static uint32_t gProbeSinkLow;
 static uint32_t gProbeSinkHigh;
 static int gProbeReadMode;
+static BOOL gPrimeOnlyFromArguments;
 
 void krw_probe_override_read_mode(int mode)
 {
@@ -1563,8 +1564,8 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     NSString *diagnosticReadArgument = ArgumentValue(
         arguments, @"--diagnostic-read64=");
     _readPrimeOnly =
-        [arguments containsObject:@"--bootstrap-read-prime-only"] ||
-        gProbeReadMode == 1;
+        [arguments containsObject:@"--bootstrap-read-prime-only"];
+    gPrimeOnlyFromArguments = _readPrimeOnly;
     BOOL relayRearmOnly =
         [arguments containsObject:@"--relay-rearm-only"];
     BOOL resumeExactScratch = exactOnly &&
@@ -3463,6 +3464,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     // 24A94425 writes its result object through saved x26 (planes 237/238).
     // Both callers place the returned halves at +0x48/+0x90, and all six
     // potentially touched qwords are captured below.
+    _readPrimeOnly = gPrimeOnlyFromArguments || (gProbeReadMode == 1);
     uint64_t forgedReadSink = relay;
     uint32_t readSinkLowPlane = _profile->readSinkLowPlane;
     uint32_t readSinkHighPlane = _profile->readSinkHighPlane;

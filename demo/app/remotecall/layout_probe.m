@@ -529,9 +529,10 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
         }
 
         NSArray<NSNumber *> *sink = candidates[index];
-        // A different plane pair or read mode needs a fresh carrier, so drop
-        // the session before applying the overrides.
-        krw_deinit();
+        // Keep one KRW session across candidates: tearing it down forces a
+        // fresh kernelcache resolve, which fails without network. The sink
+        // override already invalidates the cached read context, and the read
+        // mode is applied per call.
         krw_probe_override_sink(sink[0].unsignedIntValue, sink[1].unsignedIntValue);
         if (sink.count > 2) {
             krw_probe_override_read_mode(sink[2].intValue);
@@ -555,6 +556,18 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
             state[@"index"] = @(index + 1);
             [state removeObjectForKey:@"attempting"];
             LPSaveMatrix(state);
+            // Keep one log per candidate; layout_probe.log is overwritten by
+            // the next run and loses the earlier attempts.
+            NSFileManager *fm = [NSFileManager defaultManager];
+            NSString *log = [NSHomeDirectory()
+                stringByAppendingPathComponent:@"Documents/layout_probe.log"];
+            NSString *copy = [NSHomeDirectory() stringByAppendingPathComponent:
+                [NSString stringWithFormat:@"Documents/probe_%lu.log",
+                                           (unsigned long)index]];
+            if ([fm fileExistsAtPath:log]) {
+                [fm removeItemAtPath:copy error:NULL];
+                [fm copyItemAtPath:log toPath:copy error:NULL];
+            }
             if (finished) {
                 finished(ok, [NSString stringWithFormat:@"[%lu/%lu %u/%u m%d] %@",
                     (unsigned long)index + 1, (unsigned long)candidates.count,
