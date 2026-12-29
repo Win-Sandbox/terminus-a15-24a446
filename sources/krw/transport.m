@@ -106,25 +106,44 @@ static NSString *KRWSysctlString(const char *name) {
     return [NSString stringWithUTF8String:bytes];
 }
 
-static BOOL KRWNeedsH12CloneTransport(void) {
+// The ANE compiler is an OS component, not a device component, so anything the
+// predicates below assert about a build holds for every machine that ships that
+// build.  Both conditions started life keyed on the machine that was tested
+// first (A13), which silently excluded A15 devices running the same image:
+// on 24A446 the A15 demo reported carrier_ms=15, observed == baseline for every
+// read (no store ever landed) and restore_verified=0.  Keep the machine list
+// explicit - a build-wide switch would also change iPhone19,x behaviour that has
+// no 24A446 evidence yet - but comment what the list is really encoding.
+static BOOL KRWBuildIs(NSString *build) {
+    return [KRWSysctlString("kern.osversion") isEqualToString:build];
+}
+
+static BOOL KRWMachineIsOneOf(NSArray<NSString *> *machines) {
     NSString *machine = KRWSysctlString("hw.machine");
-    NSString *build = KRWSysctlString("kern.osversion");
-    // A13 H12 targets need the compiler-clone route: the direct precompiled
-    // loader rejects their carrier at program create.
-    return ([machine isEqualToString:@"iPhone12,1"] &&
-            [build isEqualToString:@"24B156"]) ||
-        ([machine isEqualToString:@"iPhone12,3"] &&
-         [build isEqualToString:@"24B156"]) ||
-        ([machine isEqualToString:@"iPhone12,8"] &&
-         ([build isEqualToString:@"24A446"] ||
-          [build isEqualToString:@"24B156"]));
+    return machine && [machines containsObject:machine];
+}
+
+static BOOL KRWNeedsH12CloneTransport(void) {
+    // The direct precompiled loader rejects the carrier at program create on
+    // these build/machine pairs; the runtime compiler clone accepts it.
+    if (KRWBuildIs(@"24B156") &&
+        KRWMachineIsOneOf(@[ @"iPhone12,1", @"iPhone12,3", @"iPhone12,8" ])) {
+        return YES;
+    }
+    if (KRWBuildIs(@"24A446") &&
+        KRWMachineIsOneOf(@[ @"iPhone12,8", @"iPhone14,2", @"iPhone14,3" ])) {
+        return YES;
+    }
+    return NO;
 }
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void) {
     // 24A446's ANE compiler ships the MPS dialect at 1.3.13; the pinned
-    // envelope was emitted against 1.3.14 and is rejected as too new.
-    return [KRWSysctlString("hw.machine") isEqualToString:@"iPhone12,8"] &&
-        [KRWSysctlString("kern.osversion") isEqualToString:@"24A446"];
+    // envelope was emitted against 1.3.14 and is rejected as too new.  This is
+    // a property of the 24A446 compiler, so it applies to H11 carriers (A13
+    // iPhone12,8 and A15 iPhone14,x) alike.
+    return KRWBuildIs(@"24A446") &&
+        KRWMachineIsOneOf(@[ @"iPhone12,8", @"iPhone14,2", @"iPhone14,3" ]);
 }
 
 static NSLock *KRWLoadJournalLock(void) {

@@ -288,3 +288,83 @@ tag 是 `0x0020`，是另一类槽。
 `loaded/exc/handle/in/out/err/und/stage`（`-[KRWContext modelShape:]`）。
 下一次真机日志可以直接判定走的是哪个分支、ANE 到底返回了什么三元组，
 不必再从"值有没有变"倒推。
+
+## 10. host_statistics64 反汇编复核（A15 / 24A446）
+
+从 `com.apple.kernel.__TEXT_EXEC` 的 `0xfffffff00a1f4870` 起反出整个 flavor 分发。
+函数签名：`x25=?, x24=flavor, x21=&count, x23=&err1, x22=&err2`。
+
+### 10.1 flavor → slot 映射（本 build 实测反汇编）
+
+| flavor (`w24`) | slot (`w23`) | 判据 | 指令 |
+|---|---|---|---|
+| 1 | 3 | `count > 5` | `0xa1f4964` |
+| 2 | 6 / 4 / 5 | `count > 0xe` → 6；`==0xe` → 4；否则 5 | `0xa1f49e8` |
+| 3 | 7 | `count > 3` | `0xa1f492c` |
+| 4 | **1** | `count > 0x17`，`count ≥ 0x69` 需额外权限，最后 clamp 到 `0x68` | `0xa1f4a24` |
+| 5 | 2 | `count > 0xb` | `0xa1f4900` |
+| 6 | 8 / 9 | `count > 0x19` → 9，否则 8 | `0xa1f49c0` |
+| 7 | 10 | `count > 0x10` | `0xa1f4950` |
+
+结论：
+
+- `HOST_VM_INFO64`（flavor 4）→ **slot 1**，与 profile 的
+  `hostVMInfo64ControlBase=0xfffffff00acec0f0` / `DataBase=0xfffffff00ad7a650` 一致。
+  这个一致性以前来自 `target_profile.py` 的假设（`cache+0x28`），现在是反汇编证据。
+- `bulkReadFlavor=3` → slot 7（count 4 ✓），`bulkReadAckFlavor=5` → slot 2（count 12 ✓）。
+- **slot 8 是 flavor 6 的槽，不是 ack 的备选**。§5.2 里"候选 slot 8"这条线索可以划掉：
+  它的 count 也是 12 只是巧合。
+
+### 10.2 copyout 的源、长度与上限
+
+```
+a1f4af8  ldr  w9,  [x21]          ; 请求 count
+a1f4afc  ldr  w10, [x8, #0x20]    ; entry->count
+a1f4b04  csel w9, w9, w10, lo     ; min(请求, entry->count)
+a1f4b0c  ubfiz x2, x9, #2, #32    ; 字节数 = count*4
+a1f4b10  ldr  x1,  [x8, #0x18]    ; 源 = entry->pointer
+a1f4b18  bl   #0xfffffff00aa40d30 ; memcpy
+```
+
+- 源就是 `entry+0x18`，**无 tag 校验、无掩码**（裸指针即可，不需要 `0x0050` 高位）。
+- 单次调用长度上限 `min(请求, entry->count, 0x68) * 4 = 0x1a0` 字节。
+- entry 布局：`+0x00` 时间戳、`+0x08` 游标、`+0x10` 上限、`+0x18` 指针、`+0x20` count，
+  stride `0x28`，基址 `0xfffffff00acec0c8`。
+
+### 10.3 "写不落地"这个结论站不住
+
+`layout_probe_5.log` 里有 121 条 `... issued target=... transport=post-store-reject`，
+而 `did not reach the pinned post-store failure` **一条都没有**。后者只有
+`expectedFailResult:` 失败时才会经 `fail:` 打出（`FAIL id=...`），日志里只有两条 FAIL，
+且都是**用读路径做校验**的结果：
+
+```
+FAIL ... bulk acknowledgement-cache redirect failed: acknowledgement cache observed 0x0 instead of 0xfffffff0423568ec
+FAIL ... relay exact-restore verification failed
+```
+
+也就是说：121 次写全部命中了 pinned 三元组（`code∈{53,59}` + `und=1` + `stage=4`），
+与参考 build 完全同构；"值没变"是用**坏掉的读路径**读回来判断的。
+
+因此当前唯一被证实的事实是：**`entry+0x18` 从未被重定向**（`observed == baseline`）。
+它既可能是写没落到 `+0x18`，也可能是写落了但被内核在 cache 刷新时写回。二者都需要一次
+不依赖读路径的旁证才能区分——见 §10.4。
+
+### 10.4 载体路线：A15 之前走错了分支
+
+`transport.m` 的两个 predicate 原本按机型写死：
+
+```objc
+// 旧
+return (iPhone12,1 && 24B156) || (iPhone12,3 && 24B156) ||
+       (iPhone12,8 && (24A446 || 24B156));      // clone 路线
+return iPhone12,8 && 24A446;                     // dialect 1.3.14 -> 1.3.13
+```
+
+但它们编码的是 **OS build 的属性**（"24A446 的 ANE 编译器 dialect 是 1.3.13"、
+"预编译载体在 program create 被拒"），不是机型属性。A15 跑同一个 24A446，
+却既没走 clone 路线、也没降 dialect，走的是 `direct` 预编译直载。
+
+已改为 build-keyed 并纳入 `iPhone14,2/14,3`（保留显式机型列表，避免顺带改动
+iPhone19,x 这条没有 24A446 证据的路径）。下一次真机日志里
+`TRANSPORT_START ... mode=` 会直接说明走的哪条。
