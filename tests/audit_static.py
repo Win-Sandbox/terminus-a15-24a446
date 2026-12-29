@@ -20,7 +20,7 @@ TEMPLATES = {
 
 
 def read(path: Path) -> str:
-    return path.read_text(errors="strict")
+    return path.read_text(encoding="utf-8", errors="strict")
 
 
 def main() -> None:

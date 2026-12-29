@@ -2305,6 +2305,25 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     return YES;
 }
 
+// Exact shape of a carrier load.  "post-store-reject" on its own only says the
+// pinned completion shape did not match; it does not say the store failed.  On a
+// new platform the first question is always which branch the ANE actually took,
+// so print every field that predicate inspects.
+- (NSString *)modelShape:(KRWModelLoadResult *)result {
+    NSNumber *underlying = [result.loadError.userInfo[@"_ANEErrorUnderlyingStatus"]
+        isKindOfClass:NSNumber.class]
+        ? result.loadError.userInfo[@"_ANEErrorUnderlyingStatus"] : nil;
+    NSNumber *stage = [result.loadError.userInfo[@"_ANEErrorLoadStage"]
+        isKindOfClass:NSNumber.class]
+        ? result.loadError.userInfo[@"_ANEErrorLoadStage"] : nil;
+    return [NSString stringWithFormat:
+        @"loaded=%d exc=%d handle=%#llx in=%u out=%u err=%@/%ld und=%d stage=%d",
+        result.loaded, result.exceptionRaised, result.programHandle,
+        result.numInputs, result.numOutputs,
+        result.loadError.domain ?: @"-", (long)result.loadError.code,
+        underlying.intValue, stage.intValue];
+}
+
 - (BOOL)expectedFailResult:(KRWModelLoadResult *)result
                         op:(NSString *)op
                      error:(NSError **)error {
@@ -2491,9 +2510,9 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         ![self expectedFailResult:result op:@"zero64" error:error]) return NO;
     if (loadResult) *loadResult = result;
     [self emit:[NSString stringWithFormat:
-        @"zero64 issued target=%@ transport=%@ elapsed_ms=%llu",
+        @"zero64 issued target=%@ transport=%@ elapsed_ms=%llu %@",
         Hex64(address), h12Completed ? @"loaded" : @"post-store-reject",
-        ElapsedMilliseconds(operationStart)]];
+        ElapsedMilliseconds(operationStart), [self modelShape:result]]];
     return YES;
 }
 
@@ -2585,10 +2604,10 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     if (loadResult) *loadResult = result;
     if (!_suppressLogging) {
         [self emit:[NSString stringWithFormat:
-            @"write64_max issued target=%@ value=%@ transport=%@ elapsed_ms=%llu",
+            @"write64_max issued target=%@ value=%@ transport=%@ elapsed_ms=%llu %@",
             Hex64(address), Hex64(value),
             h18Completed ? @"loaded" : @"post-store-reject",
-            ElapsedMilliseconds(operationStart)]];
+            ElapsedMilliseconds(operationStart), [self modelShape:result]]];
     }
     return YES;
 }
@@ -3200,10 +3219,10 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     }
     uint64_t carrierMs = ElapsedMilliseconds(carrierStart);
     [self emit:[NSString stringWithFormat:
-        @"write64_exact PASS target=%@ value=%@ transport=%@ transient_target_zero=0 controls_ms=%llu carrier_ms=%llu total_ms=%llu",
+        @"write64_exact PASS target=%@ value=%@ transport=%@ transient_target_zero=0 controls_ms=%llu carrier_ms=%llu total_ms=%llu %@",
         Hex64(address), Hex64(value),
         h18Completed ? @"loaded" : @"post-store-reject", controlsMs, carrierMs,
-        ElapsedMilliseconds(exactStart)]];
+        ElapsedMilliseconds(exactStart), [self modelShape:loadResult]];
     // Every direct exact invocation borrows the read graph's aux/envelope
     // links for its descriptor vector. Force the next read to republish the
     // complete graph instead of retargeting a context whose links were lost.

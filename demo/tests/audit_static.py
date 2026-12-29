@@ -8,7 +8,9 @@ KRW = ROOT.parent / "sources" / "krw"
 
 
 def read(path: Path) -> str:
-    return path.read_text(errors="strict")
+    # Explicit UTF-8: the default is locale-dependent, and a cp936 host
+    # cannot decode a legit em dash in a source comment.
+    return path.read_text(encoding="utf-8", errors="strict")
 
 
 def main() -> None:

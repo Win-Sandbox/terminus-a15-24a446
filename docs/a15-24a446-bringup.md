@@ -225,3 +225,66 @@ lzfse_decode_buffer(bvx2)         -> 67,108,864 B fileset
 `docs/a15-24a446/evidence/` 下按采集顺序保存了每次真机的
 `layout_probe*.log`、`layout_probe*.json` 与 `probe_matrix*.json`（plist 格式）。
 日志中的地址均带 slide `0x375dc000`。
+
+---
+
+## 9. 复核（离线，2026-12-28）
+
+以下四条来自对同一份 fileset 的静态复核，不改动真机结论，但会影响下一步的判读。
+
+### 9.1 `transport=post-store-reject` 不等于"写没落地"
+
+`krw.m` 里这三条日志的标签是：
+
+```objc
+h12Completed ? @"loaded" : @"post-store-reject"
+```
+
+`h12Completed` 是**完成的形状判据**（`hwxCPUSubtype==3 && zeroMapCount==1 &&
+!exceptionRaised && loaded && programHandle!=0 && numInputs==8 && numOutputs==1 &&
+!loadError`）。标签为 `post-store-reject` 只说明"没达到 H12 的 8 入 1 出形状"，
+随后还要过 `expectedFailResult:`：必须精确命中
+`!loaded && handle==0 && domain=com.apple.appleneuralengine && code∈{53,59} &&
+_ANEErrorUnderlyingStatus==1 && _ANEErrorLoadStage==4`。
+两者都不满足时会 `fail(@"...did not reach the pinned post-store failure: loaded=… handle=…")`。
+
+所以判读规则是：
+- 日志里出现 `did not reach the pinned post-store failure` → 分支没命中，写必然没发生；
+- 日志里只有 `post-store-reject` 且没有该失败 → 三元组命中，**设计上认为 store 已落地**，
+  那么"值没变"就只能是落点错误，而不是写路径失效。
+
+之前的 campaign 没有记录这三种情况的分野，因此"写路径在 A15 上语义不同"这个结论还不能算证据。
+
+### 9.2 host_statistics64 缓存表的真实布局（静态解出）
+
+`0xfffffff00acec0c8` 起、stride `0x28`、**共 16 个 slot**，每个 slot：
+
+| 偏移 | 内容 |
+|---|---|
+| `+0x00 .. +0x17` | 启动时全 0（运行时写指针/计数字段） |
+| `+0x18` | 8 字节带标签指针：低 32 位 = `VA − 0x7004000`，高位 `0x0050`/`0x0020` |
+| `+0x20` | u32 count |
+
+按 `VA = raw + 0x7004000` 还原，slot 1/2/7 与 profile 完全对得上
+（`0xad7a650` / `0xad7a7f0` / `0xad7a8ec`）。**但 slot 8 的 count 也是 `0x0c`（12）**，
+和 slot 2 一样，所以"用 flavor 5 / count 12 反查 ack 槽"这条路无法区分这两者。
+另外文档里记的 slot 8 backing `0xfffffff00ad76900` 是漏了 delta：正确值是
+`0x3d76900 + 0x7004000 = 0xfffffff00ad7a900`。slot 10 的 count 是 `0x11`（17），
+tag 是 `0x0020`，是另一类槽。
+
+### 9.3 §7.3 指认的 `0xfffffff008a42aa4` 不是 PlanarMap 入口
+
+`AppleH11ANEInterface.__TEXT_EXEC` 里该地址是一段 **属性 setter 的 switch 分发**：
+每 4 条一组 `bti j / cbz wN, … / str w22, [x26, #imm] / b …`，imm 覆盖
+`0x38 0x40 0x44 0x4c 0x50 0x54 0x58 0x60 0x64 0x68 0x6c 0x74 0x78 0x84 0x88 0x8c
+0x90 0x94 …`，并有 `ubfx x8, x23, #0x20, #8` 这类从 w23 拆字段的指令。
+它是 `cmp w23, #0x581` 那条 dispatch 的一个 case body，不是"计划图处理入口"。
+要找的是**解析器读取模型文件里目标地址的那个偏移**（现在 `zeroMapLayout.*MapFileOffsets[i] + 0x9c`
+是 H12 的假设），得从文件解析侧反向找 `0x9c` 的读取者，而不是从 setter 侧找。
+
+### 9.4 新增：载体形状全量日志
+
+`krw.m` 的 `zero64 / write64_max / write64_exact` 三条日志现在追加
+`loaded/exc/handle/in/out/err/und/stage`（`-[KRWContext modelShape:]`）。
+下一次真机日志可以直接判定走的是哪个分支、ANE 到底返回了什么三元组，
+不必再从"值有没有变"倒推。
