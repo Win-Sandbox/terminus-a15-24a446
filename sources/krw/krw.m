@@ -3222,7 +3222,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         @"write64_exact PASS target=%@ value=%@ transport=%@ transient_target_zero=0 controls_ms=%llu carrier_ms=%llu total_ms=%llu %@",
         Hex64(address), Hex64(value),
         h18Completed ? @"loaded" : @"post-store-reject", controlsMs, carrierMs,
-        ElapsedMilliseconds(exactStart), [self modelShape:loadResult]];
+        ElapsedMilliseconds(exactStart), [self modelShape:result]];
     // Every direct exact invocation borrows the read graph's aux/envelope
     // links for its descriptor vector. Force the next read to republish the
     // complete graph instead of retargeting a context whose links were lost.
