@@ -17,6 +17,12 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT void LayoutProbeStart(void (^ _Nullable finished)(
     BOOL ok, NSString *summary));
 
+/// Runs the bounded read/write/restore regression (krw_run_probe) on the
+/// profile's own configuration - no plane override, no read-mode override.
+/// This is the demo-app equivalent of the Terminus shell's RUN TESTS button.
+FOUNDATION_EXPORT void LayoutSelfTestStart(void (^ _Nullable finished)(
+    BOOL ok, NSString *summary));
+
 /// Last `maxLines` probe lines, newest last. Safe to call from the main thread
 /// while a probe is running; used by the in-app live console.
 FOUNDATION_EXPORT NSString *LayoutProbeTail(NSUInteger maxLines);

@@ -59,6 +59,12 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            Button(action: runSelfTest) {
+                Text("self test")
+                    .foregroundColor(isEnabled ? .green : .secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
             if !probeSummary.isEmpty {
                 Text(probeSummary)
                     .font(.footnote)
@@ -117,6 +123,18 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     run()
                 }
+            }
+        }
+    }
+
+    private func runSelfTest() {
+        guard isEnabled else { return }
+        probeSummary = "self test..."
+        UIApplication.shared.isIdleTimerDisabled = true
+        LayoutSelfTestStart { ok, summary in
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = false
+                probeSummary = (ok ? "self test: " : "self test partial: ") + summary
             }
         }
     }

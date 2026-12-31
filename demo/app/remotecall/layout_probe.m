@@ -439,6 +439,34 @@ NSString *LayoutProbeTail(NSUInteger maxLines)
     return out;
 }
 
+#pragma mark - self test
+
+void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gLinesLock = [NSObject new]; });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (!krw_is_ready()) {
+            LP(@"self test: krw not ready, initialising");
+            int status = krw_init(^(NSString *line) { LP(@"%@", line); });
+            if (status != KRWStatusOK) {
+                NSString *summary = [NSString stringWithFormat:
+                    @"krw_init failed: %@", krw_last_error()];
+                LP(@"%@", summary);
+                if (finished) finished(NO, summary);
+                return;
+            }
+        }
+        int status = krw_run_probe();
+        NSString *summary = status == KRWStatusOK
+            ? @"self test PASS"
+            : [NSString stringWithFormat:@"self test failed: %@",
+                                         krw_last_error()];
+        LP(@"%@", summary);
+        if (finished) finished(status == KRWStatusOK, summary);
+    });
+}
+
 #pragma mark - sink sweep
 
 // Candidate read-sink plane pairs. 235/236 is the H11/H12 value derived from
