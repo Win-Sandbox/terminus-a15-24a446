@@ -138,8 +138,15 @@ static BOOL KRWNeedsH12CloneTransport(void) {
         return YES;
     }
     if (KRWBuildIs(@"24A446") &&
-        KRWMachineIsOneOf(@[ @"iPhone12,8", @"iPhone14,2", @"iPhone14,3" ])) {
+        KRWMachineIsOneOf(@[ @"iPhone12,8" ])) {
         return YES;
+    }
+    // iPhone14,x was tried on the clone route and the A15 ANE rejects the
+    // resulting program ("bad program image", underlying 0x13) before any
+    // handle exists, so A15 stays on the direct precompiled load.
+    if (KRWBuildIs(@"24A446") &&
+        KRWMachineIsOneOf(@[ @"iPhone14,2", @"iPhone14,3" ])) {
+        return NO;
     }
     return NO;
 }
