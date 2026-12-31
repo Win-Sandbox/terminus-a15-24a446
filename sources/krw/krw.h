@@ -116,6 +116,12 @@ FOUNDATION_EXPORT void krw_probe_override_read_mode(int mode);
 /// H12 compiler-clone route. Read once when the transport starts.
 FOUNDATION_EXPORT void krw_probe_override_carrier_route(int mode);
 
+/// Probe-only: select the host_statistics64 table slot used as the bulk
+/// acknowledgement cache. 0 = profile default. 1..10 = the slot index in the
+/// 0x28-stride table at hostVMInfo64ControlBase-0x28, with the backing store
+/// taken from the slot's static pointer. Read when a bulk session opens.
+FOUNDATION_EXPORT void krw_probe_override_ack_slot(int index);
+
 /// Bounded read/write/restore regression for the acknowledged bulk backend.
 FOUNDATION_EXPORT int krw_run_bulk_probe(void);
 

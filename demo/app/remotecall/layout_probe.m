@@ -441,11 +441,29 @@ NSString *LayoutProbeTail(NSUInteger maxLines)
 
 #pragma mark - self test
 
+static NSString *LPAckSlotPath(void)
+{
+    return [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Documents/ack_slot.txt"];
+}
+
 void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ gLinesLock = [NSObject new]; });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Each launch advances one acknowledgement-cache slot. The bulk
+        // session reads the slot when it opens, and a fresh process is the
+        // only way to change it without tearing KRW down.
+        int slot = 2;
+        NSString *saved = [NSString stringWithContentsOfFile:LPAckSlotPath()
+                                                    encoding:NSUTF8StringEncoding
+                                                       error:NULL];
+        if (saved.length) slot = saved.intValue;
+        if (slot < 1 || slot > 10) slot = 2;
+        krw_probe_override_ack_slot(slot);
+        LP(@"self test: ack slot=%d", slot);
+
         if (!krw_is_ready()) {
             LP(@"self test: krw not ready, initialising");
             int status = krw_init(^(NSString *line) { LP(@"%@", line); });
@@ -463,7 +481,15 @@ void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
             : [NSString stringWithFormat:@"self test failed: %@",
                                          krw_last_error()];
         LP(@"%@", summary);
-        if (finished) finished(status == KRWStatusOK, summary);
+        int next = slot + 1;
+        if (next > 10) next = 1;
+        [[NSString stringWithFormat:@"%d", next]
+            writeToFile:LPAckSlotPath() atomically:YES
+               encoding:NSUTF8StringEncoding error:NULL];
+        if (finished) {
+            finished(status == KRWStatusOK,
+                     [NSString stringWithFormat:@"slot %d — %@", slot, summary]);
+        }
     });
 }
 
