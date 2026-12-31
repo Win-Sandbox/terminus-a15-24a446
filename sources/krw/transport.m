@@ -114,6 +114,13 @@ static NSString *KRWSysctlString(const char *name) {
 // read (no store ever landed) and restore_verified=0.  Keep the machine list
 // explicit - a build-wide switch would also change iPhone19,x behaviour that has
 // no 24A446 evidence yet - but comment what the list is really encoding.
+static int gProbeCarrierRoute;
+
+void krw_probe_override_carrier_route(int mode)
+{
+    gProbeCarrierRoute = (mode >= 0 && mode <= 2) ? mode : 0;
+}
+
 static BOOL KRWBuildIs(NSString *build) {
     return [KRWSysctlString("kern.osversion") isEqualToString:build];
 }
@@ -588,6 +595,8 @@ static BOOL KRWDirectLoadClonedModel(
         }
 
         _useH12CloneTransport = KRWNeedsH12CloneTransport();
+        if (gProbeCarrierRoute == 1) _useH12CloneTransport = NO;
+        if (gProbeCarrierRoute == 2) _useH12CloneTransport = YES;
         if (_useH12CloneTransport) {
             SEL modelWithConstants =
                 NSSelectorFromString(@"modelAtURL:key:mpsConstants:");

@@ -455,13 +455,14 @@ NSString *LayoutProbeTail(NSUInteger maxLines)
 static NSArray<NSArray<NSNumber *> *> *LPSinkCandidates(void)
 {
     return @[
-        @[ @235, @236, @2 ],   // legacy pair, relaxed restore
-        @[ @235, @236, @1 ],   // legacy pair, prime-only
-        @[ @237, @238, @2 ],   // H16/H18 pair, relaxed restore
-        @[ @251, @252, @2 ],   // forged-context pair, relaxed restore
-        @[ @87, @88, @2 ],     // immediate-frame diagnostic
-        @[ @103, @104, @2 ],   // immediate-frame diagnostic (high)
-        @[ @235, @236, @0 ],   // legacy pair, strict (reference)
+        @[ @235, @236, @2, @2 ],  // clone route, relaxed restore
+        @[ @235, @236, @2, @1 ],  // direct route, relaxed restore
+        @[ @235, @236, @1, @1 ],  // direct route, prime-only
+        @[ @237, @238, @2, @1 ],  // H16/H18 pair, direct, relaxed
+        @[ @251, @252, @2, @1 ],  // forged-context pair, direct, relaxed
+        @[ @87, @88, @2, @1 ],
+        @[ @103, @104, @2, @1 ],
+        @[ @235, @236, @0, @0 ],  // profile default, strict reference
     ];
 }
 
@@ -528,23 +529,34 @@ void LayoutProbeStart(void (^finished)(BOOL, NSString *))
             return;
         }
 
+        // The carrier route is read once when the transport starts, and a
+        // krw_deinit() would force an offline kernelcache resolve. So each
+        // candidate runs in its own process: if this process already brought
+        // KRW up, ask for a relaunch instead of silently reusing the route.
+        if (krw_is_ready()) {
+            if (finished) finished(YES,
+                @"this process already owns a carrier — quit and reopen the app "
+                @"to run the next candidate");
+            return;
+        }
+
         NSArray<NSNumber *> *sink = candidates[index];
-        // Keep one KRW session across candidates: tearing it down forces a
-        // fresh kernelcache resolve, which fails without network. The sink
-        // override already invalidates the cached read context, and the read
-        // mode is applied per call.
         krw_probe_override_sink(sink[0].unsignedIntValue, sink[1].unsignedIntValue);
         if (sink.count > 2) {
             krw_probe_override_read_mode(sink[2].intValue);
+        }
+        if (sink.count > 3) {
+            krw_probe_override_carrier_route(sink[3].intValue);
         }
         matrix[@"attempting"] = @(index);
         matrix[@"index"] = @(index);
         matrix[@"results"] = results;
         LPSaveMatrix(matrix);
         int mode = sink.count > 2 ? sink[2].intValue : 0;
-        LP(@"sweep candidate %lu/%lu sink=%u/%u mode=%d", (unsigned long)index + 1,
+        int route = sink.count > 3 ? sink[3].intValue : 0;
+        LP(@"sweep candidate %lu/%lu sink=%u/%u mode=%d route=%d", (unsigned long)index + 1,
            (unsigned long)candidates.count, sink[0].unsignedIntValue,
-           sink[1].unsignedIntValue, mode);
+           sink[1].unsignedIntValue, mode, route);
 
         LPRun(^(BOOL ok, NSString *summary) {
             NSMutableDictionary *state = LPLoadMatrix();

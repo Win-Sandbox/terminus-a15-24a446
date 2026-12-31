@@ -111,6 +111,11 @@ FOUNDATION_EXPORT void krw_probe_override_sink(uint32_t low, uint32_t high);
 /// Must be set before krw_init().
 FOUNDATION_EXPORT void krw_probe_override_read_mode(int mode);
 
+/// Probe-only carrier route: 0 = build default (direct vs compiler clone as the
+/// machine table decides), 1 = force the direct precompiled load, 2 = force the
+/// H12 compiler-clone route. Read once when the transport starts.
+FOUNDATION_EXPORT void krw_probe_override_carrier_route(int mode);
+
 /// Bounded read/write/restore regression for the acknowledged bulk backend.
 FOUNDATION_EXPORT int krw_run_bulk_probe(void);
 
