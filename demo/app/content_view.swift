@@ -65,6 +65,12 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            Button(action: runStats) {
+                Text("stats")
+                    .foregroundColor(isEnabled ? .teal : .secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
             if !probeSummary.isEmpty {
                 Text(probeSummary)
                     .font(.footnote)
@@ -123,6 +129,16 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     run()
                 }
+            }
+        }
+    }
+
+    private func runStats() {
+        guard isEnabled else { return }
+        probeSummary = "stats dump..."
+        LayoutStatsDumpStart { ok, summary in
+            DispatchQueue.main.async {
+                probeSummary = (ok ? "stats: " : "stats partial: ") + summary
             }
         }
     }

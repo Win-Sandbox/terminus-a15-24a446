@@ -23,6 +23,12 @@ FOUNDATION_EXPORT void LayoutProbeStart(void (^ _Nullable finished)(
 FOUNDATION_EXPORT void LayoutSelfTestStart(void (^ _Nullable finished)(
     BOOL ok, NSString *summary));
 
+/// Read-only, userland-only: dumps host_statistics64 for every flavor 1..15 so
+/// we can see which cache slots are populated and observable on this build.
+/// Issues no kernel writes and needs no KRW session.
+FOUNDATION_EXPORT void LayoutStatsDumpStart(void (^ _Nullable finished)(
+    BOOL ok, NSString *summary));
+
 /// Last `maxLines` probe lines, newest last. Safe to call from the main thread
 /// while a probe is running; used by the in-app live console.
 FOUNDATION_EXPORT NSString *LayoutProbeTail(NSUInteger maxLines);

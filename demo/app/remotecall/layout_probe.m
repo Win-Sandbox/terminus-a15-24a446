@@ -439,6 +439,40 @@ NSString *LayoutProbeTail(NSUInteger maxLines)
     return out;
 }
 
+#pragma mark - stats dump
+
+void LayoutStatsDumpStart(void (^finished)(BOOL, NSString *))
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gLinesLock = [NSObject new]; });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        int populated = 0;
+        for (int flavor = 1; flavor <= 15; flavor++) {
+            uint32_t words[32] = {0};
+            mach_msg_type_number_t count = 16;
+            kern_return_t kr = host_statistics64(mach_host_self(), flavor,
+                                                 (host_info64_t)words,
+                                                 &count);
+            NSMutableString *line = [NSMutableString stringWithFormat:
+                @"STATS flavor=%d kr=0x%x count=%u", flavor, kr,
+                (unsigned)count];
+            if (kr == KERN_SUCCESS) {
+                int nonzero = 0;
+                for (unsigned i = 0; i < count && i < 16; i++) {
+                    if (words[i]) nonzero++;
+                    [line appendFormat:@" %08x", words[i]];
+                }
+                if (nonzero) populated++;
+            }
+            LP(@"%@", line);
+        }
+        NSString *summary = [NSString stringWithFormat:
+            @"stats dump done, %d populated flavors", populated];
+        LP(@"%@", summary);
+        if (finished) finished(populated > 0, summary);
+    });
+}
+
 #pragma mark - self test
 
 static NSString *LPAckSlotPath(void)
