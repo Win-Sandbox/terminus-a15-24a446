@@ -4249,7 +4249,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     kern_return_t hostReturn = KERN_FAILURE;
     mach_msg_type_number_t hostCount = 0;
     NSData *snapshot = HostStatisticsCacheCopy(
-        ackFlavor, _profile->bulkReadAckCount, 1,
+        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
         &hostReturn, &hostCount);
     ++_bulkReadPointerPollCount;
     if (!snapshot || snapshot.length < sizeof(uint64_t)) {
@@ -6040,7 +6040,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
                          code:86 error:error];
     }
     NSData *ackRearmed = HostStatisticsCacheCopy(
-        ackFlavor, _profile->bulkReadAckCount, 1,
+        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
         &hostReturn, &hostCount);
     if (!ackRearmed ||
         ackRearmed.length !=
