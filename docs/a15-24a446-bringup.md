@@ -209,6 +209,74 @@ xcodebuild -project demo/Demo.xcodeproj -target Demo -configuration Release \
 
 ---
 
+
+---
+
+## 9. 2026-12-31 / 2027-01-01 追加结论
+
+### 9.1 载体路由：A15 必须走 direct
+
+`45be686` 把 A15 并入 24A446 的 compiler-clone 名单后，真机报：
+
+```
+zero64 did not reach the pinned post-store failure: loaded=0 handle=0
+com.apple.appleneuralengine:59 ... Program load failed — bad program image (underlying=0x13)
+```
+
+clone 路线在 A15 上连 program handle 都拿不到。`transport.m` 已改为：`iPhone12,8` 保持 clone，
+`iPhone14,2/14,3` 明确走 direct；direct 下 `KASLR PASS`、`KRW_API INIT ready capabilities=0xbff`。
+
+### 9.2 8 组“平面 × 读模式 × 路由”扫描结果
+
+| # | sink | mode | route | 结果 |
+|---|---|---|---|---|
+| 0 | 235/236 | 2 | clone | init 失败（bad program image, 0x13） |
+| 1 | 235/236 | 2 | direct | init 成功，读失败 |
+| 2 | 235/236 | 1 | direct | 读完成一次（`restore_verified=1`），随后 ANE `no memory`（53/und=1） |
+| 3 | 237/238 | 2 | direct | 读失败 |
+| 4 | 251/252 | 2 | direct | 读失败 |
+| 5 | 87/88 | 2 | direct | 读失败 |
+| 6 | 103/104 | 2 | direct | 读失败 |
+| 7 | 235/236 | 0 | 默认(clone) | init 失败 |
+
+第 2 组的 `KREAD RAW observed` 与 `baseline_low/high` 完全相等，即 ANE 没有写入 sink 槽。
+
+### 9.3 bulk ack 槽 1..10 全失败
+
+`from self test`：把主缓存指针写入 `ackControl + 0x18`，再用 flavor 5 / count 12 读回，
+10 个候选槽全部 `observed 0x0`，`ack_ready=0`。
+
+### 9.4 单一根因假设：A15 上 store 从未落地
+
+支持该假设的证据链：
+
+1. 所有 store 都报 `transport=post-store-reject`
+2. 冻结后清零 gate 字，值不变（`0x1e2d5` → `0x2bf0a`，是活计数器）
+3. restore 校验恒为 0，两次重试仍 0
+4. 读的 `observed` 恒等于 `baseline`（sink 槽未被写）
+5. ack 槽 10 个候选全部读回 0
+
+即：读/写都建立在“ANE 把某个指针写进内核结构”这一步上，而这一步在 A15 被拒绝。
+**平面号不是唯一变量**，所以继续扫参数不会得到新信息。
+
+### 9.5 已从 kext 拿到的确定性事实
+
+- 载体：`com.apple.driver.AppleH11ANEInterface`，fileset 内 vmaddr `0xfffffff007440260`
+- 属性分派里 0x581 的比较在 `0xfffffff008a42954`（`cmp w23, #0x581`），分支目标 `0xfffffff008a42aa4`
+- 该分支只做一件事：`str w22, [x26, #0x84]`，即 **plane ID 存进上下文 +0x84**
+  （对比 iPhone19,2 的 `ane_planar_assignment_array_offset = 0x2c`，A15 是 `0x84`）
+- 其后的消费端（把 plane ID 当索引用）尚未定位，这是下一步要反的部分
+
+### 9.6 下一步（离线，不需要真机）
+
+1. 从 `0xfffffff008a42aa4` 反向找 `[ctx+0x84]` 的读取点，确认 `0x84` 是数组基址还是单值
+2. 找到把平面号当索引写入栈表/堆表的那段（漏洞点），算出索引 → 栈槽映射
+3. 由映射反推：哪个平面号能命中消费者帧里的 x27（对应 `readSinkLowPlane`），
+   以及消费端读取的计数来自哪个偏移（现在假设是 `aux + 0x48`）
+4. 只有这三项确定后，read envelope 才有意义；bulk ack 只是它的下游症状
+
+---
+
 ## 附录 A：只取 kernelcache 的 Range 流程
 
 ```
