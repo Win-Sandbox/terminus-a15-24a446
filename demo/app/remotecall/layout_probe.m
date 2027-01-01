@@ -4,6 +4,8 @@
 #import <stdlib.h>
 #import <string.h>
 #import <sys/stat.h>
+#import <mach/mach.h>
+#import <mach/host_info.h>
 
 // Read-only A15 layout derivation.  See device_profiles/iphone14,2-24a446.layout.md
 // for why each of these is an invariant search rather than a disassembly read.
