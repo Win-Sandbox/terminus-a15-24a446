@@ -277,6 +277,46 @@ clone 路线在 A15 上连 program handle 都拿不到。`transport.m` 已改为
 
 ---
 
+
+### 9.7 host_statistics64 flavor dump（真机，纯 userland）
+
+```
+flavor=1  count=6   有数据
+flavor=2  count=15  有数据
+flavor=3  count=4   004eb089 002f6faa 0418f91f 00000000   (bulk 主缓存，活的)
+flavor=4  kr=0x5    KERN_FAILURE
+flavor=5  count=12  00000000 x12                          (profile 的 ack，恒零)
+flavor=6  count=12  0cda1259 00000074 6f9bbdb1 000002c ...(有数据)
+flavor=7..15 kr=0x4 KERN_INVALID_ARGUMENT
+```
+
+结论：A13 profile 的 `bulkReadAckFlavor = 5` 在 A15 上指向一个空缓存；但改成 flavor 2/3/6 ×
+slot 2/8 共 8 组后仍然全部 `observed 0x0`，说明**不是 flavor/槽位选错，而是写入根本没落地**。
+
+### 9.8 A13 / A15 kext 差分
+
+对 iPhone12,8 的 24A446 kernelcache 做了同样处理（成员 21,606,869 B → 66,879,488 B）后比较：
+
+| 项 | A13 | A15 |
+|---|---|---|
+| `__TEXT_EXEC` 大小 | `0x14b128` | `0x14b128` |
+| `cmp w23,#0x581` 相对偏移 | `0x1397a4` | `0x1397a4` |
+| `__TEXT` 差异 | — | 117 B |
+| `__TEXT_EXEC` 差异 | — | 124,530 B（9.18%），**无 >=32 字节的连续差异段** |
+
+差异是分散的单点（立即数/偏移），说明同一份源码按芯片做了特化，而不是逻辑不同。
+因此平面号语义应当一致，`235/236` 本身不是问题；问题在“写不落地”。
+
+### 9.9 当前判断边界
+
+- 参数维度（plane 5 组、read mode 3 种、route 2 条、ack flavor/slot 8 组）已全部试过，无解
+- 继续在真机上试参数不会产生新信息
+- 要走通只有两条路：
+  1. 逐函数对齐 A13/A15 的 `__TEXT_EXEC` 差异，找出被特化掉的那处（离线、耗时）
+  2. 放弃 bulk/ANE 写路径，改用不需要内核写的方案实现 overlay 目标
+
+---
+
 ## 附录 A：只取 kernelcache 的 Range 流程
 
 ```
