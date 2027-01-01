@@ -126,6 +126,12 @@ static uint32_t gProbeSinkLow;
 static uint32_t gProbeSinkHigh;
 static int gProbeReadMode;
 static int gProbeAckSlot;
+static int gProbeAckFlavor;
+
+void krw_probe_override_ack_flavor(int flavor)
+{
+    gProbeAckFlavor = (flavor >= 0 && flavor <= 15) ? flavor : 0;
+}
 
 void krw_probe_override_ack_slot(int index)
 {
@@ -4002,6 +4008,8 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     uint64_t ackOriginalEnd = 0;
     const size_t windowSize =
         (size_t)_profile->bulkReadCount * sizeof(uint32_t);
+    host_flavor_t ackFlavor = _profile->bulkReadAckFlavor;
+    if (gProbeAckFlavor > 0) ackFlavor = (host_flavor_t)gProbeAckFlavor;
     const size_t ackWindowSize =
         (size_t)_profile->bulkReadAckCount * sizeof(uint32_t);
     if (_profile->bulkReadControlBase == 0 ||
@@ -4052,7 +4060,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             hostReturn, hostCount] code:84 error:error];
     }
     NSData *ackPrime = HostStatisticsCacheCopy(
-        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount,
+        ackFlavor, _profile->bulkReadAckCount,
         kHostVMInfo64PrimeCalls, &hostReturn, &hostCount);
     if (!ackPrime || ackPrime.length != ackWindowSize) {
         return [self fail:[NSString stringWithFormat:
@@ -4086,7 +4094,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         [self write64MaxAtAddress:ackControl + 8 value:0x100
                             error:&ackError];
     NSData *ackFrozen = freezeAckCurrent ? HostStatisticsCacheCopy(
-        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
+        ackFlavor, _profile->bulkReadAckCount, 1,
         &hostReturn, &hostCount) : nil;
     if (!ackFrozen || ackFrozen.length != ackWindowSize) {
         NSError *cleanupError = nil;
@@ -4182,7 +4190,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     [self emit:[NSString stringWithFormat:
         @"KBULK ACK_READY control=%@ data=%@ observes=%@ flavor=%u count=%u",
         Hex64(ackControl), Hex64(ackOriginalData),
-        Hex64(primaryPointerField), _profile->bulkReadAckFlavor,
+        Hex64(primaryPointerField), ackFlavor,
         _profile->bulkReadAckCount]];
 
     NSError *freezeError = nil;
@@ -4241,7 +4249,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     kern_return_t hostReturn = KERN_FAILURE;
     mach_msg_type_number_t hostCount = 0;
     NSData *snapshot = HostStatisticsCacheCopy(
-        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
+        ackFlavor, _profile->bulkReadAckCount, 1,
         &hostReturn, &hostCount);
     ++_bulkReadPointerPollCount;
     if (!snapshot || snapshot.length < sizeof(uint64_t)) {
@@ -6032,7 +6040,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
                          code:86 error:error];
     }
     NSData *ackRearmed = HostStatisticsCacheCopy(
-        _profile->bulkReadAckFlavor, _profile->bulkReadAckCount, 1,
+        ackFlavor, _profile->bulkReadAckCount, 1,
         &hostReturn, &hostCount);
     if (!ackRearmed ||
         ackRearmed.length !=

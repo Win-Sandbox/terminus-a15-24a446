@@ -122,6 +122,12 @@ FOUNDATION_EXPORT void krw_probe_override_carrier_route(int mode);
 /// taken from the slot's static pointer. Read when a bulk session opens.
 FOUNDATION_EXPORT void krw_probe_override_ack_slot(int index);
 
+/// Probe-only: override the host_statistics64 flavor used to observe the bulk
+/// acknowledgement cache. 0 = profile value. The stats dump showed flavor 5
+/// (the profile's) returns twelve zero words on A15/24A446 while flavor 6
+/// returns twelve populated words, so the ack may sit on a different flavor.
+FOUNDATION_EXPORT void krw_probe_override_ack_flavor(int flavor);
+
 /// Bounded read/write/restore regression for the acknowledged bulk backend.
 FOUNDATION_EXPORT int krw_run_bulk_probe(void);
 

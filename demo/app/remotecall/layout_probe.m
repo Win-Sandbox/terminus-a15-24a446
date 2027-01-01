@@ -491,14 +491,25 @@ void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
         // Each launch advances one acknowledgement-cache slot. The bulk
         // session reads the slot when it opens, and a fresh process is the
         // only way to change it without tearing KRW down.
-        int slot = 2;
+        // (flavor, slot) pairs. flavor 5 is the profile's; the stats dump
+        // showed flavor 5 returns twelve zero words on A15 while flavor 6
+        // returns twelve populated words, so the ack cache may live elsewhere.
+        static const int pairs[][2] = {
+            {5, 2}, {6, 2}, {6, 8}, {5, 8}, {2, 2}, {2, 8}, {3, 2}, {3, 8},
+        };
+        const int pairCount = (int)(sizeof(pairs) / sizeof(pairs[0]));
+        int index = 0;
         NSString *saved = [NSString stringWithContentsOfFile:LPAckSlotPath()
                                                     encoding:NSUTF8StringEncoding
                                                        error:NULL];
-        if (saved.length) slot = saved.intValue;
-        if (slot < 1 || slot > 10) slot = 2;
+        if (saved.length) index = saved.intValue;
+        if (index < 0 || index >= pairCount) index = 0;
+        int slot = pairs[index][1];
+        int flavor = pairs[index][0];
         krw_probe_override_ack_slot(slot);
-        LP(@"self test: ack slot=%d", slot);
+        krw_probe_override_ack_flavor(flavor);
+        LP(@"self test: ack flavor=%d slot=%d (%d/%d)", flavor, slot,
+           index + 1, pairCount);
 
         if (!krw_is_ready()) {
             LP(@"self test: krw not ready, initialising");
@@ -517,14 +528,14 @@ void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
             : [NSString stringWithFormat:@"self test failed: %@",
                                          krw_last_error()];
         LP(@"%@", summary);
-        int next = slot + 1;
-        if (next > 10) next = 1;
+        int next = (index + 1) % pairCount;
         [[NSString stringWithFormat:@"%d", next]
             writeToFile:LPAckSlotPath() atomically:YES
                encoding:NSUTF8StringEncoding error:NULL];
         if (finished) {
             finished(status == KRWStatusOK,
-                     [NSString stringWithFormat:@"slot %d — %@", slot, summary]);
+                     [NSString stringWithFormat:@"flavor %d slot %d — %@",
+                                                flavor, slot, summary]);
         }
     });
 }
