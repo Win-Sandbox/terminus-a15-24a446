@@ -475,6 +475,36 @@ void LayoutStatsDumpStart(void (^finished)(BOOL, NSString *))
     });
 }
 
+#pragma mark - write read-back
+
+// Minimal write-then-read-back check: is a kernel store landing at all?
+static void LPWriteReadback(uint64_t addr, NSString *label)
+{
+    uint64_t before = 0, after = 0;
+    int r1 = krw_kreadbuf(addr, &before, sizeof(before));
+    uint64_t sentinel = 0x1122334455667788ULL;
+    int w = krw_kwrite64_exact(addr, sentinel);
+    int r2 = krw_kreadbuf(addr, &after, sizeof(after));
+    int wr = krw_kwrite64_exact(addr, before);
+    LP(@"WRITEBACK %@ addr=%#llx before=%#llx(r=%d) write=%d after=%#llx(r=%d) "
+       @"landed=%d restore=%d",
+       label, addr, before, r1, w, after, r2,
+       (r2 == KRWStatusOK && after == sentinel) ? 1 : 0, wr);
+}
+
+static void LPWriteReadbackSuite(void)
+{
+    KRWInfo info = krw_info();
+    LP(@"WRITEBACK suite: slide=%#llx base=%#llx scratchProof=%#llx",
+       info.kernelSlide, info.kernelBase, info.reversibleScratchBase);
+    if (info.reversibleScratchBase) {
+        LPWriteReadback(info.reversibleScratchBase, @"scratch-proof");
+    }
+    // host_statistics64 table, flavor 5 -> slot 2, entry+0x18
+    uint64_t ackField = info.kernelBase + 0x3ce0130ULL;   // 0xfffffff00acec130
+    LPWriteReadback(ackField, @"ack-entry2+0x18");
+}
+
 #pragma mark - self test
 
 static NSString *LPAckSlotPath(void)
@@ -522,6 +552,7 @@ void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
                 return;
             }
         }
+        LPWriteReadbackSuite();
         int status = krw_run_probe();
         NSString *summary = status == KRWStatusOK
             ? @"self test PASS"
