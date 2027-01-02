@@ -52,6 +52,11 @@ static void LP(NSString *format, ...)
     if (gLog) gLog(line);
 }
 
+void LPAppendLineForUI(NSString *line)
+{
+    LP(@"%@", line);
+}
+
 static BOOL LPIsPointer(uint64_t value)
 {
     return (value >> 48) == 0xffff && (value & 7) == 0;

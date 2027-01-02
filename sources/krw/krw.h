@@ -116,6 +116,10 @@ FOUNDATION_EXPORT void krw_probe_override_read_mode(int mode);
 /// H12 compiler-clone route. Read once when the transport starts.
 FOUNDATION_EXPORT void krw_probe_override_carrier_route(int mode);
 
+/// Probe-only: override the ANE compiler target architecture used by the
+/// compiler-clone transport. NULL restores the build default ("h12").
+FOUNDATION_EXPORT void krw_probe_set_clone_arch(const char *arch);
+
 /// Probe-only: select the host_statistics64 table slot used as the bulk
 /// acknowledgement cache. 0 = profile default. 1..10 = the slot index in the
 /// 0x28-stride table at hostVMInfo64ControlBase-0x28, with the backing store

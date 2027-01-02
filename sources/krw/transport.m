@@ -115,6 +115,13 @@ static NSString *KRWSysctlString(const char *name) {
 // explicit - a build-wide switch would also change iPhone19,x behaviour that has
 // no 24A446 evidence yet - but comment what the list is really encoding.
 static int gProbeCarrierRoute;
+static char gProbeCloneArch[32] = {0};
+
+void krw_probe_set_clone_arch(const char *arch)
+{
+    gProbeCloneArch[0] = 0;
+    if (arch) strlcpy(gProbeCloneArch, arch, sizeof(gProbeCloneArch));
+}
 
 void krw_probe_override_carrier_route(int mode)
 {
@@ -917,8 +924,9 @@ static BOOL KRWDirectLoadClonedModel(
         return nil;
     }
 
+    NSString *targetArch = gProbeCloneArch[0] ? @(gProbeCloneArch) : @"h12";
     NSDictionary *architectureOptions = @{
-        @"TargetArchitecture": @"h12",
+        @"TargetArchitecture": targetArch,
         @"UseExtendedMachoFormat": @YES,
     };
     NSDictionary *compilerPlist = @{
@@ -968,7 +976,7 @@ static BOOL KRWDirectLoadClonedModel(
         @"kANEFModelType": @"kANEFModelANECIR",
         @"kANEFCompilerOptionsFilenameKey": @"compiler_options.plist",
         @"kANEFNetPlistFilenameKey": @"main_ANE_region_0_0.bc.mlir",
-        @"kANEFTargetArchitectureKey": @"h12",
+        @"kANEFTargetArchitectureKey": targetArch,
         @"kANEFRetainModelsWithoutSourceURLKey": @YES,
     };
     NSError *compileError = nil;
@@ -986,8 +994,8 @@ static BOOL KRWDirectLoadClonedModel(
             : ([compiledInputObject isKindOfClass:NSString.class]
                 ? compiledInputObject : nil);
     KRWAppendLoadJournal([NSString stringWithFormat:
-        @"CLONE_COMPILE seq=%lu tag=%@ ok=%d input=%@ error=%@",
-        (unsigned long)sequence, tag, compiled,
+        @"CLONE_COMPILE arch=%@ seq=%lu tag=%@ ok=%d input=%@ error=%@",
+        targetArch, (unsigned long)sequence, tag, compiled,
         compiledInput ?: @"<nil>", KRWErrorChain(compileError)]);
     if (!compiled || compiledInput.length == 0) {
         [fileManager removeItemAtURL:packageURL error:nil];
