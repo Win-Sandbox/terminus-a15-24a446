@@ -317,6 +317,37 @@ slot 2/8 共 8 组后仍然全部 `observed 0x0`，说明**不是 flavor/槽位�
 
 ---
 
+
+---
+
+## 10. 2027-01-02 整体审计：源码与证据对齐
+
+本次审计发现代码、profile 宣告与文档存在脱节，已修正：
+
+1. **公开读写 API 未按实测拦截**：profile `.capabilities` 保留引擎初始化所需位（`ArbitraryMappedWrite`
+   驱动 `krw_init` 的 `EXACT_SCRATCH` 准备分支，见 `krw.m:2157`，去掉会改变初始化路径），
+   但 `krw_api.m` 对 A15 的公开读写/bulk/probe 共 9 个入口加 `KRWPublicIOSystemIsA15()` 门闸，
+   默认返回 `KRWStatusNotReady`；门闸放在 `@try` 内确保 `@finally` 解锁。
+   做实验时在 `Documents/enable_a15_krw_io` 写 `1` 可临时解锁。
+2. **`do it` 走 Duo x1 路线且启动无用 worker**：A15 RemoteCall 表 `allproc == 0` 关闭，
+   `demo_run.m` 现提前失败并在 `Documents/Demo.log` 记录原因；`preflight.m` 错误文案更正为精确机型。
+3. **`layout_probe.m` 失去只读属性**：此前塞入的 write-readback 实验（`krw_kwrite64_exact`）违反了
+   `demo/tests/audit_static.py` 的只读断言（仓库该审计一度 exit 1）。
+   现已移除该实验（仅保留在已交付的 `Terminus-Demo-A15-24A446-writeback.ipa` 中），文件恢复纯只读，
+   `demo/tests/audit_static.py` 回到 `PASS`。
+4. **self test 未清覆盖参数**：同一进程跑过 sweep 后点 self test 会带着 override 运行，
+   与“按 profile 原配置测试”矛盾；现先清零全部 `krw_probe_override_*` 再跑。
+5. **文档过时**（已同步修正 4 中关于 self test 的描述：默认被 A15 门闸拦下）：`BUILD.md` 旧版写“首次点 RUN TESTS（不在 demo App 中）”“未验证 235/236 直接跑 demo”等，
+   已重写为当前真实状态、四个按钮的行为、CI 双 job 与能力位收敛说明；`.layout.md` 里过时的
+   scratch gate 描述同步改为包含性检查；`tools/readme.md` 补记 `a15_offsets.py` / `a15_derive.py`。
+6. **审计断言加固**：`demo/tests/audit_static.py` 新增断言——A15 两行 profile 在读写打通前不得宣告
+   `ArbitraryMappedRead` / `ArbitraryMappedWrite` / `ExactRelayRestore`。
+
+当前两套审计本机均通过：`tests/audit_static.py` → `PASS`，`demo/tests/audit_static.py` → `PASS`。
+剩余硬阻塞不变：A15 上 store 未落地（写后读回实验包 `writeback.ipa` 的结果尚未回收确认）。
+
+---
+
 ## 附录 A：只取 kernelcache 的 Range 流程
 
 ```

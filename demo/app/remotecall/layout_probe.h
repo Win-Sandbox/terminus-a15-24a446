@@ -17,8 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT void LayoutProbeStart(void (^ _Nullable finished)(
     BOOL ok, NSString *summary));
 
-/// Runs the bounded read/write/restore regression (krw_run_probe) on the
-/// profile's own configuration - no plane override, no read-mode override.
+/// Clears any active probe overrides, then runs the bounded read/write/restore
+/// regression (krw_run_probe) on the profile's own configuration. With the A15
+/// profile sealed to init-only capabilities it is expected to stop at the
+/// capability gate until KRW read/write is proven on this build.
 /// This is the demo-app equivalent of the Terminus shell's RUN TESTS button.
 FOUNDATION_EXPORT void LayoutSelfTestStart(void (^ _Nullable finished)(
     BOOL ok, NSString *summary));

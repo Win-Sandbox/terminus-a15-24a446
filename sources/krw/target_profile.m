@@ -536,6 +536,20 @@ static const KRWTargetProfile kProfiles[] = {
         .identifier = "iphone14,2-24A446",
         .machine = "iPhone14,2",
         .build = "24A446",
+        // Kernel addresses below are derived from the exact 24A446 kernelcache;
+        // KASLR + EXACT_SCRATCH (the TransientZeroWrite route) and model loading
+        // pass on hardware, and hwxCPUSubtype 3 loads all four carriers.
+        // Bulk-cache / arbitrary read and write are NOT sealed: on this build
+        // observed reads return the baseline unchanged, every store reports
+        // post-store-reject without landing, and the bulk ack cache (slot 2,
+        // flavor 5 — mapping verified by disassembly) reads twelve zeros.
+        // TransientZeroWrite is kept only because krw_init uses that route to
+        // prepare EXACT_SCRATCH / read context; write APIs stay gated off.
+        // These capability bits drive engine-internal carrier setup: write
+        // paths prepare EXACT_SCRATCH during krw_init (validated on hardware).
+        // They do NOT mean public I/O is validated on A15 — public kread/kwrite
+        // and bulk APIs stay gated by krw_a15_public_io_enabled() in krw_api.m
+        // until a store-landing test passes on hardware.
         .capabilities = KRWCapabilityBootKCRead |
             KRWCapabilityBootKCWrite |
             KRWCapabilityUnalignedBufferIO |
@@ -547,7 +561,7 @@ static const KRWTargetProfile kProfiles[] = {
             KRWCapabilityCrossPageIO |
             KRWCapabilityNeighborPreserving |
             KRWCapabilityPersistentLifecycle,
-        .staticKernelBase = 0xfffffff00700c000ULL,
+.staticKernelBase = 0xfffffff00700c000ULL,
         .imageSize = 0x3f40000ULL,
         .traceRingBase = 0xfffffff00af0c280ULL,
         .traceRingCounter = 0xfffffff00af24280ULL,
@@ -560,8 +574,10 @@ static const KRWTargetProfile kProfiles[] = {
         .hostVMInfo64ControlBase = 0xfffffff00acec0f0ULL,
         .hostVMInfo64DataBase = 0xfffffff00ad7a650ULL,
         .hostVMInfo64Size = 0x1a0,
-        // INFERRED: same slot deltas as every other 27.x profile
-        // (control +0xf0 / +0x28, backing store +0x29c / +0x1a0).
+        // Verified against the 24A446 cache table at 0xfffffff00acec0c8
+        // (stride 0x28): slot 7 count=4 (bulk), slot 2 count=12 (ack), and
+        // flavor 5 -> index 2 confirmed in host_statistics64 at 0xfffffff00a1f4900.
+        // On hardware slot 2's backing returns twelve zero words.
         .bulkReadControlBase = 0xfffffff00acec1e0ULL,
         .bulkReadDataBase = 0xfffffff00ad7a8ecULL,
         .bulkReadFlavor = 3,
@@ -571,7 +587,8 @@ static const KRWTargetProfile kProfiles[] = {
         .bulkReadAckFlavor = 5,
         .bulkReadAckCount = 12,
         .readPostObjectLinkOffset = 0,
-        // UNVERIFIED on this build: H11 sidecars report planes 235/236.
+        // Candidate only: ANE kext code matches A13 (0 mnemonic diffs), but
+        // writes never land on A15 so the read sink has not been proven.
         .readSinkLowPlane = 235,
         .readSinkHighPlane = 236,
         .hwxCPUSubtype = 3,
@@ -597,8 +614,8 @@ static const KRWTargetProfile kProfiles[] = {
         .zeroMapCount = 1,
     },
     {
-        // iPhone 13 Pro Max (d64ap): identical 24A446 kernelcache, so this is
-        // a byte-for-byte copy of iphone14,2-24A446 with only the machine changed.
+        // iPhone 13 Pro Max (d64ap): identical 24A446 kernelcache and identical
+        // status (unproven read/write) as iphone14,2-24A446.
         // Addresses derived from the exact 24A446 kernelcache
         // (kernelcache.release.iphone14, sha256 d99b7719...4238; both models
         // ship the identical member).  ANE driver is AppleH11ANEInterface,
@@ -606,6 +623,15 @@ static const KRWTargetProfile kProfiles[] = {
         .identifier = "iphone14,3-24A446",
         .machine = "iPhone14,3",
         .build = "24A446",
+        // Kernel addresses below are derived from the exact 24A446 kernelcache;
+        // KASLR + EXACT_SCRATCH (the TransientZeroWrite route) and model loading
+        // pass on hardware, and hwxCPUSubtype 3 loads all four carriers.
+        // Bulk-cache / arbitrary read and write are NOT sealed: on this build
+        // observed reads return the baseline unchanged, every store reports
+        // post-store-reject without landing, and the bulk ack cache (slot 2,
+        // flavor 5 — mapping verified by disassembly) reads twelve zeros.
+        // TransientZeroWrite is kept only because krw_init uses that route to
+        // prepare EXACT_SCRATCH / read context; write APIs stay gated off.
         .capabilities = KRWCapabilityBootKCRead |
             KRWCapabilityBootKCWrite |
             KRWCapabilityUnalignedBufferIO |
@@ -617,7 +643,7 @@ static const KRWTargetProfile kProfiles[] = {
             KRWCapabilityCrossPageIO |
             KRWCapabilityNeighborPreserving |
             KRWCapabilityPersistentLifecycle,
-        .staticKernelBase = 0xfffffff00700c000ULL,
+.staticKernelBase = 0xfffffff00700c000ULL,
         .imageSize = 0x3f40000ULL,
         .traceRingBase = 0xfffffff00af0c280ULL,
         .traceRingCounter = 0xfffffff00af24280ULL,
@@ -630,8 +656,10 @@ static const KRWTargetProfile kProfiles[] = {
         .hostVMInfo64ControlBase = 0xfffffff00acec0f0ULL,
         .hostVMInfo64DataBase = 0xfffffff00ad7a650ULL,
         .hostVMInfo64Size = 0x1a0,
-        // INFERRED: same slot deltas as every other 27.x profile
-        // (control +0xf0 / +0x28, backing store +0x29c / +0x1a0).
+        // Verified against the 24A446 cache table at 0xfffffff00acec0c8
+        // (stride 0x28): slot 7 count=4 (bulk), slot 2 count=12 (ack), and
+        // flavor 5 -> index 2 confirmed in host_statistics64 at 0xfffffff00a1f4900.
+        // On hardware slot 2's backing returns twelve zero words.
         .bulkReadControlBase = 0xfffffff00acec1e0ULL,
         .bulkReadDataBase = 0xfffffff00ad7a8ecULL,
         .bulkReadFlavor = 3,
@@ -641,7 +669,8 @@ static const KRWTargetProfile kProfiles[] = {
         .bulkReadAckFlavor = 5,
         .bulkReadAckCount = 12,
         .readPostObjectLinkOffset = 0,
-        // UNVERIFIED on this build: H11 sidecars report planes 235/236.
+        // Candidate only: ANE kext code matches A13 (0 mnemonic diffs), but
+        // writes never land on A15 so the read sink has not been proven.
         .readSinkLowPlane = 235,
         .readSinkHighPlane = 236,
         .hwxCPUSubtype = 3,

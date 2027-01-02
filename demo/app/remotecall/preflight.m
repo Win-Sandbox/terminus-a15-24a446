@@ -197,7 +197,7 @@ BOOL krw_remotecall_preflight(KRWRemoteCallObjects *objects,
                               krw_log_block_t logger,
                               NSError **error) {
     if (!krw_remotecall_preflight_is_supported()) {
-        return RCFail(error, 1, @"RemoteCall offsets support 24B156 only");
+        return RCFail(error, 1, @"Legacy preflight offsets are only derived for iPad16,1 on 24B156");
     }
     if (!krw_is_ready()) {
         return RCFail(error, 2, @"KRW is not initialized");

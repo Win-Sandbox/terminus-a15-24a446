@@ -65,6 +65,16 @@ def main() -> None:
     assert "KRWDuoRemoteCallTargetA15_24A446.allproc == 0" not in offsets
     assert "kKRWDuoRemoteCallOffsetsA15_24A446.allproc == 0" in offsets
 
+    # A15 KRW profile keeps engine-setup capabilities (needed for EXACT_SCRATCH
+    # preparation during krw_init), while public I/O stays gated in krw_api.m
+    # until stores land on A15 hardware.
+    api_src = read(ROOT.parent / "sources" / "krw" / "krw_api.m")
+    assert "KRWPublicIOSystemIsA15" in api_src
+    assert "KRWPublicIOSystemOptedIn" in api_src
+    assert api_src.count("is blocked on A15") >= 9
+    run_m = read(APP / "demo_run.m")
+    assert "A15/24A446 overlay is blocked" in run_m
+
     # Layout probe: wired into the target, and read-only by construction.
     for marker in ("layout_probe.h", "layout_probe.m in Sources"):
         assert marker in project, marker

@@ -2,7 +2,7 @@
   "schema": 1,
   "machine": "iPhone14,2",
   "build": "24A446",
-  "status": "derived + table-verified + reproduced",
+  "status": "kernel-addresses-derived; krw-init-verified; public-krw-io-gated (unproven stores)",
   "note": "Derived in-sandbox from the Apple IPSW kernelcache member kernelcache.release.iphone14 (21,104,112 bytes compressed -> 67,108,864 bytes raw fileset). iPhone14,3 ships the identical member (same name, same size), so one address set covers both models.",
   "ane_interface": "com.apple.driver.AppleH11ANEInterface",
   "kernel_sha256": "d99b7719ad4b367db264a7682806aecaf6e0621c6761d07325a58337319d4238",
@@ -44,7 +44,7 @@
   },
   "inferred": {
     "scratch": "__DATA end 0xfffffff00adbc000 minus 0x3000",
-    "bulk_read_slots": "VERIFIED against the kernel table at 0xfffffff00acec0c8: slot 7 count=4, slot 2 count=0x0c=12, and the backing pointers at slot1/2/7 are 0x3d76650/0x3d767f0/0x3d768ec (deltas +0x1a0 / +0x29c from entry 1), matching hostVMInfo64DataBase 0xfffffff00ad7a650 plus the same deltas."
+    "bulk_read_slots": "VERIFIED from kernelcache table at 0xfffffff00acec0c8 AND from host_statistics64 disassembly: flavor 3 -> index 7 (count 4), flavor 5 -> index 2 (count 0x0c) at 0xfffffff00a1f48f8-0xfffffff00a1f4900."
   },
   "reproduction": {
     "ipsw": "iPhone14,2_27.0.1_24A446_Restore.ipsw",
@@ -90,5 +90,22 @@
       "output": "Documents/layout_probe.json",
       "gate": "demo/tests/audit_static.py fails if a write symbol appears there"
     }
+  },
+  "runtime_findings": {
+    "verified": [
+      "KASLR slide recovery and cache hit (e.g. slide 0x375dc000, base 0xfffffff03e5e8000)",
+      "staticKernelBase / imageSize / scratchBase 0xadb9000 (EXACT_SCRATCH READY at base+0xadb9000) / traceRing",
+      "ANE subtype 3 and read_h12 / write_max / write_exact6 / zero_h12 carriers load and run on direct precompiled route",
+      "host_statistics64 table at 0xfffffff00acec0c8 stride 0x28: slot 7 = flavor 3 (bulk, count 4, nonzero data), slot 2 = flavor 5 (ack, count 12, returns 12 zero words)",
+      "ANE kext (AppleH11ANEInterface) __TEXT_EXEC matches iPhone12,8 24A446 with 0 mnemonic differences across 5116 functions (only immediate/offset constants differ)"
+    ],
+    "not_working": [
+      "Direct carrier route required: compiler-clone route fails createProgramInstance with bad program image (underlying=0x13)",
+      "Kernel stores do not land: post-store-reject reports return without target bytes changing; zeroing gate word in frozen cache leaves live counter unchanged",
+      "Read copyout returns baseline unchanged (observed == baseline) across 5 candidate readSink plane pairs",
+      "Bulk session fails at ack verification: slot 2 / flavor 5 observes 0x0 (all 10 slots and 8 (flavor, slot) pairs failed)"
+    ],
+    "consequence": "Profile capability bits are kept for engine-internal setup (EXACT_SCRATCH needs ArbitraryMappedWrite). Public kread/kwrite/write64/max64/zero64/bulk/probe entry points in krw_api.m return KRWStatusNotReady on A15/24A446 unless Documents/enable_a15_krw_io contains \"1\" (opt-in for bring-up experiments). demo_run.m refuses do it on A15 until the layout table is derived.",
+    "open_question": "Kernels reads/writes both depend on the ANE pointer write into host_statistics64 control records; whether a struct-offset shift (4790 ldr-offset diffs between A13/A15 kext) or HWX carrier geometry causes stores not to land is unproven."
   }
 }

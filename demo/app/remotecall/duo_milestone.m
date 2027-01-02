@@ -9283,7 +9283,7 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay,
                                NSError **error) {
     if (!krw_duo_remotecall_milestone_is_supported()) {
         if (error) *error = RCError(1,
-            @"RemoteCall milestone requires an exact supported x1 build");
+            @"RemoteCall milestone requires an exact derived offset table for this build");
         return NO;
     }
     // An arm64 slice can execute PACIA as a no-op on this device. Reject it

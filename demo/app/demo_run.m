@@ -140,9 +140,22 @@ void RemoteCallRun(void (^phase)(DemoPhase))
         DemoLog([NSString stringWithFormat:@"krw ready slide=%#llx base=%#llx",
             info.kernelSlide, info.kernelBase]);
 
+        // krw_duo_remote_call uses Duo worker I/O and a 60-field layout table;
+        // for A15/24A446 that table is intentionally closed (allproc == 0) and
+        // A15 is not arm64e.x1. Refuse here with a specific log line rather
+        // than starting a worker server that cannot run the milestone.
+        if (target == RCDemoTargetA15Phone24A446) {
+            DemoLog([NSString stringWithFormat:
+                @"A15/24A446 overlay is blocked: KRW stores are not landing yet "
+                @"and the A15 RemoteCall offset table is not derived "
+                @"(kKRWDuoRemoteCallOffsetsA15_24A446.allproc == 0); run "
+                @"self test or stats instead"]);
+            report(DemoPhaseFailed);
+            return;
+        }
+
         BOOL x1RemoteCall = target == RCDemoTargetDuo24A94425 ||
-            target == RCDemoTargetX1Phone24A446 ||
-            target == RCDemoTargetA15Phone24A446;
+            target == RCDemoTargetX1Phone24A446;
         BOOL passed = x1RemoteCall ? RunDuo(report) :
             RunLegacy(info, report);
         report(passed ? DemoPhaseDone : DemoPhaseFailed);

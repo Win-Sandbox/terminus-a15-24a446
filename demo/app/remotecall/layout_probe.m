@@ -475,36 +475,6 @@ void LayoutStatsDumpStart(void (^finished)(BOOL, NSString *))
     });
 }
 
-#pragma mark - write read-back
-
-// Minimal write-then-read-back check: is a kernel store landing at all?
-static void LPWriteReadback(uint64_t addr, NSString *label)
-{
-    uint64_t before = 0, after = 0;
-    int r1 = krw_kreadbuf(addr, &before, sizeof(before));
-    uint64_t sentinel = 0x1122334455667788ULL;
-    int w = krw_kwrite64_exact(addr, sentinel);
-    int r2 = krw_kreadbuf(addr, &after, sizeof(after));
-    int wr = krw_kwrite64_exact(addr, before);
-    LP(@"WRITEBACK %@ addr=%#llx before=%#llx(r=%d) write=%d after=%#llx(r=%d) "
-       @"landed=%d restore=%d",
-       label, addr, before, r1, w, after, r2,
-       (r2 == KRWStatusOK && after == sentinel) ? 1 : 0, wr);
-}
-
-static void LPWriteReadbackSuite(void)
-{
-    KRWInfo info = krw_info();
-    LP(@"WRITEBACK suite: slide=%#llx base=%#llx scratchProof=%#llx",
-       info.kernelSlide, info.kernelBase, info.reversibleScratchBase);
-    if (info.reversibleScratchBase) {
-        LPWriteReadback(info.reversibleScratchBase, @"scratch-proof");
-    }
-    // host_statistics64 table, flavor 5 -> slot 2, entry+0x18
-    uint64_t ackField = info.kernelBase + 0x3ce0130ULL;   // 0xfffffff00acec130
-    LPWriteReadback(ackField, @"ack-entry2+0x18");
-}
-
 #pragma mark - self test
 
 static NSString *LPAckSlotPath(void)
@@ -521,25 +491,15 @@ void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
         // Each launch advances one acknowledgement-cache slot. The bulk
         // session reads the slot when it opens, and a fresh process is the
         // only way to change it without tearing KRW down.
-        // (flavor, slot) pairs. flavor 5 is the profile's; the stats dump
-        // showed flavor 5 returns twelve zero words on A15 while flavor 6
-        // returns twelve populated words, so the ack cache may live elsewhere.
-        static const int pairs[][2] = {
-            {5, 2}, {6, 2}, {6, 8}, {5, 8}, {2, 2}, {2, 8}, {3, 2}, {3, 8},
-        };
-        const int pairCount = (int)(sizeof(pairs) / sizeof(pairs[0]));
-        int index = 0;
-        NSString *saved = [NSString stringWithContentsOfFile:LPAckSlotPath()
-                                                    encoding:NSUTF8StringEncoding
-                                                       error:NULL];
-        if (saved.length) index = saved.intValue;
-        if (index < 0 || index >= pairCount) index = 0;
-        int slot = pairs[index][1];
-        int flavor = pairs[index][0];
-        krw_probe_override_ack_slot(slot);
-        krw_probe_override_ack_flavor(flavor);
-        LP(@"self test: ack flavor=%d slot=%d (%d/%d)", flavor, slot,
-           index + 1, pairCount);
+        // Self test must always exercise the profile's own configuration, even
+        // if the same process previously ran layout probe or an ack sweep.
+        [NSFileManager.defaultManager removeItemAtPath:LPAckSlotPath() error:NULL];
+        krw_probe_override_sink(0, 0);
+        krw_probe_override_read_mode(0);
+        krw_probe_override_carrier_route(0);
+        krw_probe_override_ack_slot(0);
+        krw_probe_override_ack_flavor(0);
+        LP(@"self test: profile defaults (overrides cleared)");
 
         if (!krw_is_ready()) {
             LP(@"self test: krw not ready, initialising");
@@ -552,21 +512,15 @@ void LayoutSelfTestStart(void (^finished)(BOOL, NSString *))
                 return;
             }
         }
-        LPWriteReadbackSuite();
         int status = krw_run_probe();
         NSString *summary = status == KRWStatusOK
             ? @"self test PASS"
             : [NSString stringWithFormat:@"self test failed: %@",
                                          krw_last_error()];
         LP(@"%@", summary);
-        int next = (index + 1) % pairCount;
-        [[NSString stringWithFormat:@"%d", next]
-            writeToFile:LPAckSlotPath() atomically:YES
-               encoding:NSUTF8StringEncoding error:NULL];
         if (finished) {
             finished(status == KRWStatusOK,
-                     [NSString stringWithFormat:@"flavor %d slot %d — %@",
-                                                flavor, slot, summary]);
+                     summary ?: @"no summary");
         }
     });
 }

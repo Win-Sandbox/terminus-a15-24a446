@@ -1,4 +1,5 @@
 #import "krw_internal.h"
+#include <sys/sysctl.h>
 
 #import <mach/mach_time.h>
 
@@ -301,11 +302,46 @@ int krw_deinit(void) {
     }
 }
 
+// On A15 / 24A446 the ANE carriers load and KASLR/EXACT_SCRATCH setup succeed,
+// but stores do not land in target memory and copyout returns the relay
+// baseline. Engine-internal setup still needs the profile capability bits,
+// so public I/O is gated here. Setting the file Documents/enable_a15_krw_io
+// (non-empty, contains "1") opts in for bring-up experiments.
+static BOOL KRWPublicIOSystemIsA15(void) {
+    static BOOL isA15;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *build = [[NSProcessInfo processInfo] environment][@"__DIAG"] ?: nil;
+        (void)build;
+        size_t sz = 0;
+        char buf[64] = {0};
+        if (sysctlbyname("kern.osversion", buf, &sz, NULL, 0) == 0 &&
+            strcmp(buf, "24A446") != 0) { isA15 = NO; return; }
+        sz = sizeof(buf);
+        if (sysctlbyname("hw.machine", buf, &sz, NULL, 0) == 0) {
+            isA15 = strcmp(buf, "iPhone14,2") == 0 || strcmp(buf, "iPhone14,3") == 0;
+        }
+    });
+    return isA15;
+}
+
+static BOOL KRWPublicIOSystemOptedIn(void) {
+    NSString *path = [NSHomeDirectory()
+        stringByAppendingPathComponent:@"Documents/enable_a15_krw_io"];
+    NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    return s && [s rangeOfString:@"1"].location != NSNotFound;
+}
+
 int krw_kreadbuf(uint64_t address, void *output, size_t size) {
     uint64_t start = mach_absolute_time();
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"kreadbuf is blocked on A15/24A446: stores are not landing yet "
+            @"(create Documents/enable_a15_krw_io containing 1 to override for bring-up)");
+    }
         int status = ValidateBuffer(address, output, size, @"kreadbuf");
         if (status != KRWStatusOK || size == 0) return status;
         if ([gContext supportsStableSocketCarrier]) {
@@ -360,6 +396,10 @@ int krw_kread_bulk_session_begin(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"bulk_session_begin is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         if (!gContext.ready) {
             return SetError(KRWStatusNotReady,
                 @"bulk session requested before KRW initialization");
@@ -418,6 +458,10 @@ int krw_kmax64(uint64_t address, uint64_t value) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"kmax64 is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         if (!gContext.ready) {
             return SetError(KRWStatusNotReady, @"kmax64 before krw_init");
         }
@@ -451,6 +495,10 @@ int krw_kzero64(uint64_t address) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"kzero64 is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         if (!gContext.ready) {
             return SetError(KRWStatusNotReady, @"kzero64 before krw_init");
         }
@@ -484,6 +532,10 @@ int krw_kwrite64_exact(uint64_t address, uint64_t value) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"kwrite64_exact is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         if (!gContext.ready) {
             return SetError(KRWStatusNotReady, @"kwrite64_exact before krw_init");
         }
@@ -533,6 +585,10 @@ int krw_kwrite64_observed(uint64_t address, uint64_t value) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"kwrite64_observed is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         int status = ValidateBuffer(address, &value, sizeof(value),
                                     @"kwrite64_observed");
         if (status != KRWStatusOK) return status;
@@ -567,6 +623,11 @@ int krw_kwritebuf(uint64_t address, const void *input, size_t size) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"kwritebuf is blocked on A15/24A446: stores are not landing yet "
+            @"(create Documents/enable_a15_krw_io containing 1 to override for bring-up)");
+    }
         int status = ValidateBuffer(address, input, size, @"kwritebuf");
         if (status != KRWStatusOK || size == 0) return status;
         if ([gContext supportsStableSocketCarrier]) {
@@ -672,6 +733,10 @@ int krw_run_probe(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"run_probe is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         return gContext && [gContext supportsStableSocketCarrier] ?
             RunStableAPIRegressionLocked() : RunProofLocked();
     } @finally {
@@ -683,6 +748,10 @@ int krw_run_bulk_probe(void) {
     NSRecursiveLock *lock = GlobalLock();
     [lock lock];
     @try {
+    if (KRWPublicIOSystemIsA15() && !KRWPublicIOSystemOptedIn()) {
+        return SetError(KRWStatusNotReady,
+            @"run_bulk_probe is blocked on A15/24A446 until stores land (opt in: Documents/enable_a15_krw_io)");
+    }
         if (!gContext.ready) {
             return SetError(KRWStatusNotReady,
                 @"bulk probe requested before init");
