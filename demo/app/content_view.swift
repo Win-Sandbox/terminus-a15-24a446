@@ -65,6 +65,12 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            Button(action: runStore) {
+                Text("store")
+                    .foregroundColor(isEnabled ? .purple : .secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(!isEnabled)
             Button(action: runStats) {
                 Text("stats")
                     .foregroundColor(isEnabled ? .teal : .secondary)
@@ -129,6 +135,16 @@ struct ContentView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                     run()
                 }
+            }
+        }
+    }
+
+    private func runStore() {
+        guard isEnabled else { return }
+        probeSummary = "store probe..."
+        StoreProbeStart { ok, summary in
+            DispatchQueue.main.async {
+                probeSummary = (ok ? "store: " : "store partial: ") + summary
             }
         }
     }

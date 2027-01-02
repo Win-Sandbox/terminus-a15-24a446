@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 
 #import "remotecall/layout_probe.h"
+#import "remotecall/store_probe.h"
 
 // UI phases reported to SwiftUI. Keep in sync with content_view.swift.
 typedef NS_ENUM(NSInteger, DemoPhase) {
