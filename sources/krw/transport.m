@@ -30,6 +30,12 @@ static NSMutableData *gKRWLoadJournalBatch;
  * directory, from which the carrier is loaded without a client sandbox token.
  */
 static char gProbeCloneArch[32] = {0};
+static uint32_t gProbeHWXSubtype = 0;
+
+void krw_probe_set_hwx_subtype(uint32_t subtype)
+{
+    gProbeHWXSubtype = subtype;
+}
 static NSString *const KRWCloneMLIRBase64 =
     @"TUzvUg1NTElSMjIuMC4wZ2l0AAEfBQMHBwMHHQUJAQkLDxMXA7OVEwOVDw8PDwsLCwsLjwuPCw/zCwsPCwsPCw8LCwsLCwsL"
     @"GwsLEwsLCwsLCwsLCwsTCwsLDwsLHwsPCwcTCxsLEzMLMwsLDzMLCwsLFwsDEw8jCw8HEw8PGwLGBREFABEBBR2PkREBAQUN"
@@ -1206,6 +1212,22 @@ static BOOL KRWDirectLoadClonedModel(
             if (_useH12CloneTransport) {
                 return [self loadH12ClonedModelData:data tag:tag
                                              error:error];
+            }
+
+            if (gProbeHWXSubtype != 0 && data.length >= 0x80) {
+                uint32_t magic = 0;
+                [data getBytes:&magic range:NSMakeRange(0, 4)];
+                if (magic == 0xbeefface) {
+                    NSMutableData *patched = [data mutableCopy];
+                    uint32_t sub = gProbeHWXSubtype;
+                    [patched replaceBytesInRange:NSMakeRange(0x08, 4)
+                                       withBytes:&sub];
+                    KRWAppendLoadJournal([NSString stringWithFormat:
+                        @"HWX_SUBTYPE_PATCH tag=%@ from=%u to=%u", tag,
+                        ({ uint32_t orig=0; [data getBytes:&orig range:NSMakeRange(8,4)]; orig; }),
+                        sub]);
+                    data = patched;
+                }
             }
 
             NSString *safeTag = [[tag componentsSeparatedByCharactersInSet:
