@@ -29,6 +29,7 @@ static NSMutableData *gKRWLoadJournalBatch;
  * only to make the service copy the sibling carrier into aned's trusted clone
  * directory, from which the carrier is loaded without a client sandbox token.
  */
+static char gProbeCloneArch[32] = {0};
 static NSString *const KRWCloneMLIRBase64 =
     @"TUzvUg1NTElSMjIuMC4wZ2l0AAEfBQMHBwMHHQUJAQkLDxMXA7OVEwOVDw8PDwsLCwsLjwuPCw/zCwsPCwsPCw8LCwsLCwsL"
     @"GwsLEwsLCwsLCwsLCwsTCwsLDwsLHwsPCwcTCxsLEzMLMwsLDzMLCwsLFwsDEw8jCw8HEw8PGwLGBREFABEBBR2PkREBAQUN"
@@ -125,7 +126,6 @@ static NSString *KRWSysctlString(const char *name) {
 // explicit - a build-wide switch would also change iPhone19,x behaviour that has
 // no 24A446 evidence yet - but comment what the list is really encoding.
 static int gProbeCarrierRoute;
-static char gProbeCloneArch[32] = {0};
 
 void krw_probe_set_clone_arch(const char *arch)
 {
