@@ -73,10 +73,20 @@ static NSData *KRWH12CloneMLIR(void) {
                                           range:NSMakeRange(0,
                                               retargeted.length)];
         if (decoded.length == 1917 && range.location != NSNotFound) {
-            const char replacement[] = "h12g";
+            const char *rep = gProbeCloneArch[0] ? gProbeCloneArch : "h12g";
+            size_t repLen = strlen(rep);
+            // Replace 4-byte 'h14g' only with a 4-byte token (keep byte offsets
+            // of the MLIR blob unchanged).
+            char token[4] = {'h', '1', '2', 'g'};
+            if (repLen == 4) {
+                memcpy(token, rep, 4);
+            } else if (repLen == 3) {
+                memcpy(token, rep, 3);
+                token[3] = 'g';
+            }
             [retargeted replaceBytesInRange:range
-                                  withBytes:replacement
-                                     length:sizeof(replacement) - 1];
+                                  withBytes:token
+                                     length:4];
             if (KRWNeedsLegacyMPSDialectVersion() &&
                 retargeted.length > 0x1b) {
                 uint8_t *bytes = retargeted.mutableBytes;
@@ -610,7 +620,7 @@ static BOOL KRWDirectLoadClonedModel(
 
         _useH12CloneTransport = KRWNeedsH12CloneTransport();
         if (gProbeCarrierRoute == 1) _useH12CloneTransport = NO;
-        if (gProbeCarrierRoute == 2) _useH12CloneTransport = YES;
+        if (gProbeCarrierRoute == 2 || gProbeCarrierRoute == 3) _useH12CloneTransport = YES;
         if (_useH12CloneTransport) {
             SEL modelWithConstants =
                 NSSelectorFromString(@"modelAtURL:key:mpsConstants:");
@@ -1006,8 +1016,40 @@ static BOOL KRWDirectLoadClonedModel(
 
     NSString *cloneDirectory =
         [compiledInput stringByDeletingLastPathComponent];
+    // On some builds the compiler service places the copied sibling carrier
+    // (or a compiler-renamed HWX) somewhere other than the hardcoded
+    // carrier.H12.espresso.hwx filename, or nests it in a subdirectory.
+    // Enumerate the returned directory and pick the best HWX candidate:
+    // prefer a file containing "carrier" and matching our byte size, then the
+    // largest HWX in the tree.
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:cloneDirectory];
+    NSMutableArray<NSString *> *hwxPaths = [NSMutableArray array];
+    NSString *rel = nil;
+    while ((rel = [enumerator nextObject]) != nil) {
+        if ([rel.pathExtension.lowercaseString isEqualToString:@"hwx"]) {
+            [hwxPaths addObject:[cloneDirectory stringByAppendingPathComponent:rel]];
+        }
+    }
     NSString *clonedCarrierPath = [cloneDirectory
         stringByAppendingPathComponent:@"carrier.H12.espresso.hwx"];
+    if (hwxPaths.count) {
+        [hwxPaths sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            BOOL ac = [a.lastPathComponent containsString:@"carrier"];
+            BOOL bc = [b.lastPathComponent containsString:@"carrier"];
+            if (ac != bc) return ac ? NSOrderedAscending : NSOrderedDescending;
+            unsigned long long sa = [[fm attributesOfItemAtPath:a error:nil][NSFileSize] unsignedLongLongValue];
+            unsigned long long sb = [[fm attributesOfItemAtPath:b error:nil][NSFileSize] unsignedLongLongValue];
+            return sa > sb ? NSOrderedAscending : (sa < sb ? NSOrderedDescending : NSOrderedSame);
+        }];
+        clonedCarrierPath = hwxPaths.firstObject;
+    }
+    KRWAppendLoadJournal([NSString stringWithFormat:
+        @"CLONE_DIR dir=%@ files=%@ chosen=%@ compiledInput=%@",
+        cloneDirectory, [hwxPaths componentsJoinedByString:@", "],
+        clonedCarrierPath.lastPathComponent, compiledInput]);
+    NSLog(@"[krw] CLONE_DIR chosen=%@ of %lu hwx files, dir=%@",
+          clonedCarrierPath.lastPathComponent, (unsigned long)hwxPaths.count, cloneDirectory);
     NSURL *clonedCarrierURL =
         [NSURL fileURLWithPath:clonedCarrierPath isDirectory:NO];
     NSString *loadKey = [NSString stringWithFormat:
@@ -1059,9 +1101,19 @@ static BOOL KRWDirectLoadClonedModel(
         programHandle = 0;
         numInputs = 0;
         numOutputs = 0;
-        loaded = KRWDirectLoadClonedModel(
-            loadConnection, model, options, _qos, &loadError, &caught,
-            &programHandle, &numInputs, &numOutputs);
+        if (gProbeCarrierRoute == 3) {
+            // Route 3: load the clone-copied HWX via the ordinary client
+            // loadModel:options:qos:error: call (bypasses aned directory XPC).
+            loaded = ((BOOL (*)(id, SEL, id, id, unsigned int, NSError **))
+                      objc_msgSend)(_client, _loadSelector, model, options,
+                                    _qos, &loadError);
+            programHandle = loaded ? ((uint64_t (*)(id, SEL))objc_msgSend)(
+                model, _handleSelector) : 0;
+        } else {
+            loaded = KRWDirectLoadClonedModel(
+                loadConnection, model, options, _qos, &loadError, &caught,
+                &programHandle, &numInputs, &numOutputs);
+        }
         if (loaded || caught ||
             !KRWIsTransientResourceError(loadError) ||
             attempt == KRWLoadRetryLimit) {
