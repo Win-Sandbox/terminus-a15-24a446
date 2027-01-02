@@ -127,6 +127,12 @@ static uint32_t gProbeSinkHigh;
 static int gProbeReadMode;
 static int gProbeAckSlot;
 static int gProbeAckFlavor;
+static int gProbeBypassReadGate;
+
+void krw_probe_bypass_read_gate(int enabled)
+{
+    gProbeBypassReadGate = enabled != 0;
+}
 
 void krw_probe_override_ack_flavor(int flavor)
 {
@@ -3611,7 +3617,7 @@ static void KSLideLogToContext(void *opaque, const char *message) {
             [self emit:[NSString stringWithFormat:
                 @"H12_COUNT_GATE cleared=%d count=0x%08x", cleared, gateCount]];
         }
-        if (gateCount > 0x100 && gProbeSinkLow) {
+        if (gateCount > 0x100 && (gProbeSinkLow || gProbeBypassReadGate)) {
             [self emit:[NSString stringWithFormat:
                 @"H12_COUNT_GATE bypassed count=0x%08x", gateCount]];
         } else if (gateCount > 0x100) {

@@ -120,6 +120,10 @@ FOUNDATION_EXPORT void krw_probe_override_carrier_route(int mode);
 /// compiler-clone transport. NULL restores the build default ("h12").
 FOUNDATION_EXPORT void krw_probe_set_clone_arch(const char *arch);
 
+/// Probe-only: bypass the H11 admission-count gate even when sink planes are
+/// not overridden. The snapshot word at relay+0x70 is a live counter on A15.
+FOUNDATION_EXPORT void krw_probe_bypass_read_gate(int enabled);
+
 /// Probe-only: select the host_statistics64 table slot used as the bulk
 /// acknowledgement cache. 0 = profile default. 1..10 = the slot index in the
 /// 0x28-stride table at hostVMInfo64ControlBase-0x28, with the backing store

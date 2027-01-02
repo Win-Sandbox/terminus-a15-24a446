@@ -1101,7 +1101,7 @@ static BOOL KRWDirectLoadClonedModel(
         programHandle = 0;
         numInputs = 0;
         numOutputs = 0;
-        if (gProbeCarrierRoute == 3) {
+        if (gProbeCarrierRoute == 3 || gProbeCarrierRoute == 4) {
             // Route 3: load the clone-copied HWX via the ordinary client
             // loadModel:options:qos:error: call (bypasses aned directory XPC).
             loaded = ((BOOL (*)(id, SEL, id, id, unsigned int, NSError **))
