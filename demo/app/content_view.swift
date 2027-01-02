@@ -144,7 +144,7 @@ struct ContentView: View {
         probeSummary = "store probe..."
         StoreProbeStart { ok, summary in
             DispatchQueue.main.async {
-                probeSummary = (ok ? "store: " : "store partial: ") + summary
+                probeSummary = (ok ? "store: " : "store partial: ") + (summary ?? "")
             }
         }
     }
